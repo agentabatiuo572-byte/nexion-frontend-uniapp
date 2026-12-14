@@ -302,6 +302,7 @@ import { useTrialPresentation, useTrialStatePermissionRecovery } from "@/composa
 import { useTrialPurchaseConfirmation } from "@/composables/use-trial-credit-option";
 import { trialExternalPaymentActive } from "@/store/purchase-payment";
 import { useDeviceDeactivation } from "@/composables/use-device-deactivation";
+import { useFleetSlots } from "@/composables/use-fleet-slots";
 import { useTradeinStrip } from "@/composables/use-tradein-strip";
 import { useTrialFleetCopy } from "@/i18n/trial-fleet";
 import { slotCopyParts, useDeviceSlotReplacementCopy } from "@/i18n/device-slot-replacement";
@@ -327,7 +328,7 @@ import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope"
 import { productCatalogState } from "@/store/product-catalog";
 import { refreshRemoteFleetAfterCatalog } from "@/lib/e3-fleet-bootstrap";
 import { invalidatePassiveTabRead, runPassiveTabRead } from "@/lib/passive-tab-read";
-import { isActivatableInventoryDevice, requiresActivationConfirmation } from "@/lib/device-slot-policy";
+import { isActivatableInventoryDevice, isActiveSlotDevice, isGiftTrialDevice, requiresActivationConfirmation } from "@/lib/device-slot-policy";
 import { isLiteShownDevice } from "@/lib/lite-scope";
 
 const t = useT();
@@ -501,7 +502,8 @@ useAutoRecovery({
   repeatWhile: () => !hasVisiblePullRefresh(),
 });
 
-const activeDevices = computed(() => app.visibleDevices.filter((d) => d.kind !== "phone" && d.activatedAt !== null));
+const fleet = useFleetSlots();
+const activeDevices = computed(() => app.visibleDevices.filter((d) => d.kind !== "phone" && isActiveSlotDevice(d)));
 const inactiveDevices = computed(() => app.visibleDevices.filter(isActivatableInventoryDevice));
 const unconfirmedDevices = computed(() => app.visibleDevices.filter((d) => d.kind !== "phone" && requiresActivationConfirmation(d)));
 // The separately cached trial is listed unless this account's confirmed fleet says no trial holds a slot.
@@ -534,15 +536,28 @@ const slotMeterLabel = computed(() =>
 // Hero bays: the trial and activated devices hold slots first, then server-reserved
 // (provisioning) slots, then free ones. Unknown capacity shows placeholders only.
 type Bay = { key: string; kind: "device" | "trial" | "reserved" | "hidden" | "empty" | "loading"; device?: Device; image?: string;
-  name: string; online: boolean; label: string; target: string };
-const deviceOnline = (d: Device) => deviceOnlineState(d, Date.now(), !remoteApiEnabled || app.remoteFleetStatus === "ready" || app.remoteFleetStatus === "loading") === "online";
-const replacementCandidates = computed(() => !app.deviceControlRestricted
-  ? activeDevices.value.filter((device) =>
-    device.kind !== "unknown" && deviceOnline(device) && !device.pendingDeactivate && !device.replacement)
-  : []);
-// The ⋯ way out only when some activated device can still be deactivated from its menu (same gate as its menu row).
-const canDeactivateActive = computed(() => activeDevices.value.some((device) => canControlDevice(device)
-  && !(remoteApiEnabled && device.pendingDeactivate) && !device.replacement));
+  name: string; online: boolean; giftTrial?: boolean; stopPending?: boolean; label: string; target: string };
+const isGiftTrialStopPending = (d: Device) => isGiftTrialDevice(d)
+  && (Boolean(d.giftTrialStopPending) || app.giftTrialStopState(d.id) === "pending");
+const deviceOnline = (d: Device) => !isGiftTrialStopPending(d)
+  && deviceOnlineState(d, Date.now(), !remoteApiEnabled || app.remoteFleetStatus === "ready" || app.remoteFleetStatus === "loading") === "online";
+const replacementCandidates = fleet.replacementCandidates;
+const canDeactivateActive = fleet.canDeactivateActive;
+const onlyGiftTrialsControllable = fleet.onlyGiftTrialsControllable;
+const noCandidateReasonText = computed(() =>
+  canDeactivateActive.value ? replacementCopy.value.noCandidateReason
+    : onlyGiftTrialsControllable.value ? replacementCopy.value.noCandidateGiftTrial
+      : replacementCopy.value.noCandidateLine,
+);
+const slotsFullWarningText = computed(() => {
+  if (canDeactivateActive.value) return t.value.myDevices.inventorySlotsFullWarning;
+  if (onlyGiftTrialsControllable.value) return replacementCopy.value.noCandidateGiftTrial;
+  return trialListed.value && activeDevices.value.length === 0
+    ? replacementCopy.value.noCandidateLine
+    : t.value.myDevices.inventorySlotsFullWarning;
+});
+const slotsFullToast = computed(() => onlyGiftTrialsControllable.value
+  ? replacementCopy.value.noCandidateGiftTrial : fmt(t.value.myDevices.inventoryToastSlotsFull, { max: app.slotCap }));
 const tasksConfirmed = computed(() => !remoteApiEnabled || app.remoteAssignmentStatus === "ready"
   || (app.remoteAssignmentStatus === "loading" && app.remoteAssignmentHasSnapshot));
 function replacementTiming(device: Device): "idle" | "busy" | null {
@@ -601,7 +616,7 @@ function candidateLabel(device: Device) {
 }
 
 function canStartSlotReplacement(device: Device) {
-  return remoteApiEnabled && slotsUsed.value !== null && slotsFull.value && activationReady.value && device.kind !== "phone"
+  return remoteApiEnabled && slotsUsed.value !== null && slotsFull.value && activationReady.value && isActivatableInventoryDevice(device)
     && canControlDevice(device) && !device.replacement;
 }
 // With a known count the tag counts the drawn bays, so it matches the grid.
@@ -620,7 +635,8 @@ const bays = computed<Bay[]>(() => {
   }
   for (const d of activeDevices.value) {
     const name = deviceName(t.value, d), online = deviceOnline(d);
-    list.push({ key: d.id, kind: "device", device: d, name, online, label: online ? `${name} · ${t.value.earn.online}` : name, target: d.id });
+    list.push({ key: d.id, kind: "device", device: d, name, online, giftTrial: isGiftTrialDevice(d),
+      stopPending: isGiftTrialStopPending(d), label: online ? `${name} · ${t.value.earn.online}` : name, target: d.id });
   }
   // The fleet's count decides exactly how many bays are free, in both directions (as in use-fleet-slots).
   // Its order reservations are kept first; more drawn items than the rest means a stale snapshot,
@@ -641,7 +657,14 @@ function openBay(target: string) {
 }
 
 // Deactivate sheet (running-task branch) — page-driven (no chassis store).
-const { sheetDevice, handleDeactivate, onSheetWait, onSheetForce, runRemoteDeviceCommand } = useDeviceDeactivation();
+const { sheetDevice, handleDeactivate, onSheetWait, onSheetForce, runRemoteDeviceCommand,
+  giftTrialTarget, giftTrialSubmitting, cancelGiftTrialStop, confirmGiftTrialStop } = useDeviceDeactivation();
+const giftTrialDialogDevice = computed<Device | null>(() =>
+  giftTrialTarget.value && !("deviceId" in giftTrialTarget.value) ? giftTrialTarget.value : null);
+const giftTrialDialogName = computed(() =>
+  giftTrialDialogDevice.value ? deviceName(t.value, giftTrialDialogDevice.value) : "");
+const giftTrialDialogInstanceNo = computed(() => giftTrialDialogDevice.value?.instanceNo ?? "");
+const giftTrialStopConsequences = computed(() => [t.value.giftTrial.stopJobUnpaid, t.value.giftTrial.stopNoRestart]);
 let deactivateRequest = 0;
 onUnload(() => {
   inventoryPageVisible.value = false;
@@ -668,7 +691,7 @@ onLoad(async options => {
     else openSlotReplacement(device);
     return;
   }
-  const device = app.visibleDevices.find(item => item.id === id && item.activatedAt !== null);
+  const device = activeDevices.value.find(item => item.id === id);
   if (device) await handleDeactivate(device);
 });
 
@@ -721,11 +744,11 @@ function tradeinStrip(device: Device) {
 }
 
 function openSlotReplacement(device: Device) {
-  if (!canControlDevice(device) || replacementBusy.value || device.kind === "phone" || device.replacement) return;
+  if (!canControlDevice(device) || replacementBusy.value || !isActivatableInventoryDevice(device) || device.replacement) return;
   const unresolved = replacementReadback.value;
   if (unresolved && (unresolved.operation !== "replace" || String(unresolved.payload.newDeviceId) !== device.id)) return;
   if (!replacementCandidates.value.length) {
-    toast.info(replacementCopy.value.noCandidate);
+    toast.info(onlyGiftTrialsControllable.value ? replacementCopy.value.noCandidateGiftTrial : replacementCopy.value.noCandidate);
     return;
   }
   replacementDevice.value = device;
@@ -890,7 +913,7 @@ async function handleActivate(d: Device) {
     return;
   }
   if (slotsFull.value) {
-    toast.warn(fmt(t.value.myDevices.inventoryToastSlotsFull, { max: app.slotCap }));
+    toast.warn(slotsFullToast.value);
     return;
   }
   if (remoteApiEnabled) {
@@ -902,7 +925,7 @@ async function handleActivate(d: Device) {
   if (ok) {
     toast.success(fmt(t.value.myDevices.inventoryToastActivated, { deviceName: deviceName(t.value, d) }));
   } else {
-    toast.warn(fmt(t.value.myDevices.inventoryToastSlotsFull, { max: app.slotCap }));
+    toast.warn(slotsFullToast.value);
   }
 }
 

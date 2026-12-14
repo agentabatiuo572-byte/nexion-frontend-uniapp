@@ -401,7 +401,14 @@ import NxButton from "@/components/ui/nx-button.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import LiquidGlass from "@/components/liquid-glass.vue";
 import DeviceDeactivateSheet from "@/components/me/device-deactivate-sheet.vue";
-import { computed, ref, watch, onUnmounted, type CSSProperties } from "vue";
+import { computed, nextTick, ref, watch, onUnmounted, type CSSProperties } from "vue";
+import { isGiftTrialDevice } from "@/lib/device-slot-policy";
+import {
+  formatGiftTrialDateTime,
+  formatGiftTrialRemaining,
+  formatGiftTrialTodayUvt,
+  resolveGiftTrialImage,
+} from "./gift-trial-display";
 import { onHide, useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
 import { advanceMonotonicHighWater, deadlineRemainingDays, deadlineRemainingMs, projectServerNow, readMonotonicNowMs } from "@/lib/server-deadline-clock";
 import { useApp } from "@/store/app";
@@ -429,7 +436,7 @@ import { fallbackCapability } from "@/lib/device-capability";
 import { useT } from "@/i18n/use-t";
 import { useTrialPurchaseCopy } from "@/i18n/trial-purchase";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
-import { fmt } from "@/i18n/format";
+import { dateLocale, fmt } from "@/i18n/format";
 import { remoteApiEnabled } from "@/api/runtime";
 import { localClockTime, todayCompletedTasks } from "@/lib/today-completed-tasks";
 
@@ -457,6 +464,21 @@ const displayGpu = computed(() => phoneFactsReady.value
   ? deviceGpuLabel(t.value, props.device) : "-");
 const displayLocation = computed(() => deviceLocation(t.value, props.device));
 function goPhoneBinding() { if (nativePhoneAvailable && canControlDevice(props.device)) navTo("/pages/onboarding/connect?mode=recalibrate"); }
+
+const isGiftTrial = computed(() => isGiftTrialDevice(props.device));
+const giftStopState = computed(() => (isGiftTrial.value ? app.giftTrialStopState(props.device.id) : "idle"));
+const giftStopPending = computed(() => isGiftTrial.value && (props.device.giftTrialStopPending === true || giftStopState.value === "pending"));
+const giftStopSubmitting = computed(() => isGiftTrial.value && giftStopState.value === "submitting");
+const giftStageTodayUvt = computed(() => formatGiftTrialTodayUvt(props.device.todayEarningsNEX));
+const giftEndsText = computed(() => {
+  if (!isGiftTrial.value || props.device.trialEndsAt == null) return "";
+  return fmt(t.value.giftTrial.endsAt, { time: formatGiftTrialDateTime(props.device.trialEndsAt, dateLocale(), now.value) });
+});
+const giftRemainingText = computed(() => {
+  if (!isGiftTrial.value) return "";
+  const remaining = app.giftTrialRemaining(props.device, monotonicNow.value);
+  return remaining ? formatGiftTrialRemaining(remaining, t.value.giftTrial) : "";
+});
 
 // 1s re-render so progress + countdown tick.
 const now = ref(Date.now());
@@ -502,8 +524,11 @@ const todayRewardUnit = computed(() => {
   const units = new Set(deviceTodayCompleted.value.map(taskRewardUnit));
   return units.size === 1 ? [...units][0] : null;
 });
-const taskHistoryReady = computed(() => !remoteApiEnabled || app.remoteAssignmentStatus === "ready"
+const assignmentSnapshotReady = computed(() => app.remoteAssignmentStatus === "ready"
   || (app.remoteAssignmentStatus === "loading" && app.remoteAssignmentHasSnapshot));
+const taskHistoryUnknown = computed(() => remoteApiEnabled && (app.remoteAssignmentStatus === "error"
+  || (assignmentSnapshotReady.value && isGiftTrial.value && props.device.assignmentKnown !== true)));
+const taskHistoryReady = computed(() => !remoteApiEnabled || (assignmentSnapshotReady.value && !taskHistoryUnknown.value));
 const taskLockRemainingMinutes = computed(() => {
   const lockUntil = props.device.taskLockUntil ?? 0;
   return lockUntil > liveTaskNow.value ? Math.max(1, Math.ceil((lockUntil - liveTaskNow.value) / 60000)) : 0;
@@ -511,37 +536,47 @@ const taskLockRemainingMinutes = computed(() => {
 const reconnecting = computed(() => phoneFactsReady.value && props.device.kind === "phone" && props.device.interruptedAt != null);
 const phoneTaskExpired = computed(() => props.device.kind === "phone" && props.device.phoneValidUntil != null
   && liveTaskNow.value >= props.device.phoneValidUntil);
-const progressPct = computed(() => taskProgressPercent(task.value, liveTaskNow.value, props.device.interruptedAt,
+const giftPausedTaskNow = ref<number | null>(null);
+watch(giftStopPending, (pending) => {
+  giftPausedTaskNow.value = pending ? liveTaskNow.value : null;
+}, { immediate: true });
+const effectiveTaskNow = computed(() => (giftStopPending.value && giftPausedTaskNow.value != null ? giftPausedTaskNow.value : liveTaskNow.value));
+const progressPct = computed(() => taskProgressPercent(task.value, effectiveTaskNow.value, props.device.interruptedAt,
   props.device.kind === "phone" ? props.device.phoneValidUntil : null));
 const progressLabel = computed(() => visibility.mask(progressPct.value == null ? "-" : `${progressPct.value}%`));
 const awaitingExecutionResultConfirmation = computed(() => {
   const tk = task.value;
-  return tk !== null && awaitsExecutionResultConfirmation(tk, liveTaskNow.value);
+  return tk !== null && awaitsExecutionResultConfirmation(tk, effectiveTaskNow.value);
 });
 
 const onlineState = computed(() => deviceOnlineState(props.device, now.value,
   !remoteApiEnabled || app.remoteFleetStatus !== "error"));
 const statusLabel = computed(() => recovering.value ? computeCopy.value.statuses.RECOVERING : onlineState.value === "unknown" ? t.value.earn.runtimeUnknown
   : onlineState.value === "online" ? t.value.earn.online : "");
-const statusOnline = computed(() => !recovering.value && onlineState.value === "online");
+const statusOnline = computed(() => !recovering.value && !giftStopPending.value && onlineState.value === "online");
 const statusColor = computed(() => statusOnline.value ? "var(--v5-brand)" : "var(--v5-ink-3)");
 // Earn stage (P-62): which job row the stage shows. Phones without a task keep their own blocks below.
 const stageOffline = computed(() => !recovering.value && onlineState.value === "offline");
 const stageJob = computed<"task" | "idle" | "status" | "none">(() => {
   if (stageOffline.value) return "none";
+  if (giftStopPending.value) {
+    if (task.value && !reconnecting.value) return "task";
+    if (phoneFactsReady.value && !task.value) return "idle";
+    return "none";
+  }
   if (recovering.value || onlineState.value === "unknown") return "status";
   if (task.value && !reconnecting.value) return "task";
   if (phoneFactsReady.value && !task.value && props.device.kind !== "phone") return "idle";
   return "none";
 });
 // Loops and the equalizer only move while the job really runs (not paused, queued, interrupted, recovering or awaiting its result).
-const jobRunning = computed(() => stageJob.value === "task" && deviceTaskRunning(props.device)
+const jobRunning = computed(() => stageJob.value === "task" && !giftStopPending.value && deviceTaskRunning(props.device)
   && !phoneTaskExpired.value && !awaitingExecutionResultConfirmation.value);
 const loops = useLoopsInView(".nx-device-card");
 const loopRef = loops.elRef;
 // Hidden statistics keep only the track; no ratio is revealed.
-const gaugeProgress = computed(() => stageJob.value === "task" && statusOnline.value && !visibility.hidden ? progressPct.value : null);
-const gaugeIdle = computed(() => statusOnline.value && phoneFactsReady.value && !task.value && taskHistoryReady.value && !props.device.pausedReason);
+const gaugeProgress = computed(() => stageJob.value === "task" && (statusOnline.value || giftStopPending.value) && !visibility.hidden ? progressPct.value : null);
+const gaugeIdle = computed(() => (statusOnline.value || giftStopPending.value) && phoneFactsReady.value && !task.value && taskHistoryReady.value && !props.device.pausedReason);
 
 const elapsedRemaining = computed(() => {
   const tk = task.value;
@@ -753,9 +788,33 @@ const flooredCtaLabelStyle: CSSProperties = {
 // Long-press quick menu
 const menuOpen = ref(false);
 const deactivation = useDeviceDeactivation();
-const tradein = useTradeinStrip(() => menuOpen.value && canControlDevice(props.device));
+const tradein = useTradeinStrip(() => menuOpen.value && !isGiftTrial.value && canControlDevice(props.device));
 const tradeinRow = computed(() => tradein.tradeinStrip(props.device));
 const trialPurchaseCopy = useTrialPurchaseCopy();
+const giftCanStop = computed(() => isGiftTrial.value && !giftStopPending.value && !giftStopSubmitting.value
+  && app.canStopGiftTrial(props.device));
+const giftHasStopEntry = computed(() => giftStopPending.value || giftStopSubmitting.value || giftCanStop.value);
+const giftStopRowDisabled = computed(() => isGiftTrial.value && (giftStopPending.value || giftStopSubmitting.value || !giftCanStop.value));
+const giftStopRowDesc = computed(() => (giftStopPending.value || giftStopSubmitting.value
+  ? t.value.giftTrial.stopConfirmingLast
+  : t.value.giftTrial.stopNote));
+const giftHasStatsEntry = computed(() => phoneFactsReady.value && !props.detailPage);
+const giftOnlyStopItem = computed(() => isGiftTrial.value && giftHasStopEntry.value && !giftHasStatsEntry.value);
+const giftMoreDisabled = computed(() => giftOnlyStopItem.value && giftStopRowDisabled.value);
+const giftStopDialogName = computed(() => {
+  const target = deactivation.giftTrialTarget.value;
+  if (!target) return displayName.value;
+  return "deviceId" in target ? (target.productName || displayName.value) : deviceName(t.value, target);
+});
+const giftStopDialogInstanceNo = computed(() => deactivation.giftTrialTarget.value?.instanceNo ?? props.device.instanceNo ?? "");
+const giftStopDialogImage = computed(() => {
+  const target = deactivation.giftTrialTarget.value;
+  if (!target) return resolveGiftTrialImage(props.device);
+  return "deviceId" in target
+    ? resolveGiftTrialImage(null, target.productNo)
+    : resolveGiftTrialImage(target, target.productNo);
+});
+const giftStopConsequences = computed(() => [t.value.giftTrial.stopJobUnpaid, t.value.giftTrial.stopNoRestart]);
 // Display only: the quote read's own status picks the words (limited / failing vs refused); a device with no trade-in
 // target ('unavailable') has no reason, so its row stays hidden.
 const tradeinMenuReason = computed(() => {
@@ -767,11 +826,12 @@ const tradeinMenuReason = computed(() => {
     || geoPolicyUserMessage(row.tradeinQuoteRead?.access.status === "denied" ? row.tradeinQuoteRead.access.cause : undefined, t.value.geoPolicy) || t.value.rewards.readDenied;
   return row.tradeinDisabledText ?? "";
 });
-const hasQuickMenuActions = computed(() =>
-  (canControlDevice(props.device) && props.device.activatedAt !== null)
-  || (phoneFactsReady.value && !props.detailPage)
-  || (canControlDevice(props.device) && Boolean(tradeinRow.value.tradeinCtaLabel || tradeinMenuReason.value)),
-);
+const hasQuickMenuActions = computed(() => {
+  if (isGiftTrial.value) return giftHasStopEntry.value || giftHasStatsEntry.value;
+  return (canControlDevice(props.device) && props.device.activatedAt !== null)
+    || (phoneFactsReady.value && !props.detailPage)
+    || (canControlDevice(props.device) && Boolean(tradeinRow.value.tradeinCtaLabel || tradeinMenuReason.value));
+});
 // One layer stack for the quick menu (03 §3.5, 02 §2.7): focus in and back, Tab kept inside, Esc, browser back and the
 // Android back key close it, and the page does not scroll under it.
 useDialogA11y(menuOpen, () => cardRoot()?.querySelector<HTMLElement>(".nx-device-quick-menu"), closeMenu, true);
@@ -783,12 +843,15 @@ function cardRoot(): HTMLElement | undefined {
     .find((element) => element.dataset.deviceId === props.device.id);
 }
 function openMenu() {
-  if (!hasQuickMenuActions.value) return;
+  if (!hasQuickMenuActions.value || giftMoreDisabled.value) return;
   menuOpen.value = true;
 }
 function closeMenu() {
   menuOpen.value = false;
 }
+watch(giftMoreDisabled, (disabled) => {
+  if (disabled) closeMenu();
+});
 function onPressStart() {
   if (longPress) clearTimeout(longPress);
   pressFiredMenu.value = false;
@@ -817,6 +880,15 @@ function goStatsMenu() {
   closeMenu();
   if (props.detailPage) emit('statistics');
   else navTo(`/pages/earn/device-detail?id=${encodeURIComponent(props.device.id)}&section=statistics`);
+}
+async function goGiftStopMenu() {
+  if (giftStopRowDisabled.value) return;
+  // The menu closes first and hands focus back to ⋯, so the stop dialog that opens next returns focus there (03 §3.5).
+  closeMenu();
+  await nextTick();
+  await nextTick();
+  if (giftStopRowDisabled.value) return;
+  void deactivation.handleDeactivate(props.device);
 }
 function goDeactivateMenu() {
   if (!canControlDevice(props.device) || props.device.pendingDeactivate || props.device.activatedAt === null) return;

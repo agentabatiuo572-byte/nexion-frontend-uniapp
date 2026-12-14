@@ -46,6 +46,7 @@ import { useTrialFleetCopy } from "@/i18n/trial-fleet";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { deviceOnlineState } from "@/lib/hashpower";
 import { deviceName } from "@/lib/device-copy";
+import { isActiveSlotDevice, isGiftTrialDevice } from "@/lib/device-slot-policy";
 import { deviceTaskRecovering } from "@/lib/task-progress";
 import { getProductMedia } from "@/lib/product-media";
 import { useApp } from "@/store/app";
@@ -75,14 +76,18 @@ const fleetVisible = computed(() => !remoteApiEnabled || app.remoteFleetHasSnaps
 const freeSlotsText = computed(() => fmt(t.value.myDevices.emptySlots, { n: fleet.freeSlots.value }));
 const trialArt = computed(() => getProductMedia(fleet.trial.productId.value)?.src ?? null);
 
-type StageItem = { key: string; name: string; online: boolean; device: Device | null };
+type StageItem = { key: string; name: string; online: boolean; giftTrial?: boolean; stopPending?: boolean; device: Device | null };
 // The trial comes first, then the active fleet in its existing order.
 const items = computed<StageItem[]>(() => [
   ...(fleet.trial.active.value ? [{ key: "trial:current", name: fleet.trial.deviceName.value || "—", online: fleet.trialOnline.value, device: null }] : []),
-  ...app.visibleDevices.filter((device) => device.kind !== "phone" && device.activatedAt !== null).map((device) => ({
-    key: device.id, name: deviceName(t.value, device), device,
-    online: !deviceTaskRecovering(device) && deviceOnlineState(device, Date.now(), fleetReady.value) === "online",
-  })),
+  ...app.visibleDevices.filter(device => device.kind !== "phone" && isActiveSlotDevice(device)).map((device) => {
+    const giftTrial = isGiftTrialDevice(device);
+    const stopPending = giftTrial && (Boolean(device.giftTrialStopPending) || app.giftTrialStopState(device.id) === "pending");
+    return {
+      key: device.id, name: deviceName(t.value, device), device, giftTrial, stopPending,
+      online: !stopPending && !deviceTaskRecovering(device) && deviceOnlineState(device, Date.now(), fleetReady.value) === "online",
+    };
+  }),
 ]);
 // One concrete selection per visit: the first device with a job in progress, otherwise the first item. It is
 // committed once the fleet and its task snapshot are known, kept while that item exists (so a task refresh never

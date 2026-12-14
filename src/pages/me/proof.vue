@@ -210,6 +210,7 @@ import { useApp } from "@/store/app";
 import { useProfile } from "@/store/profile";
 import { buildShareLink, copyText as copyToClipboard } from "@/lib/share";
 import { displayNickname } from "@/lib/brand-copy";
+import { isOrdinaryActiveDevice } from "@/lib/device-slot-policy";
 import { isDeviceOnline } from "@/lib/hashpower";
 import { useVRank } from "@/store/v-rank";
 import { useDataVisibility } from "@/store/data-visibility";
@@ -365,7 +366,7 @@ const earningsTotalText = computed(() => earningsTotal.value === null ? "—" : 
 const onlineDevices = computed(
   // Lite counts only visible non-phone devices from the confirmed fleet (phones are hidden on the web).
   () => remoteApiEnabled && (!remoteSnapshot.value || app.remoteFleetStatus !== "ready") ? null
-    : app.visibleDevices.filter((d) => d.kind !== "phone" && d.activatedAt !== null && isDeviceOnline(d, Date.now())).length,
+    : app.visibleDevices.filter((d) => d.kind !== "phone" && isOrdinaryActiveDevice(d) && isDeviceOnline(d, Date.now())).length,
 );
 const profileName = computed(() => displayNickname(profile.displayName));
 const myRank = computed(() => remoteApiEnabled && !vRank.remoteReady ? null : vRank.myRank);

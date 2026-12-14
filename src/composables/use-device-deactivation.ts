@@ -1,8 +1,10 @@
-import { ref } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
 import { deviceName } from "@/lib/device-copy";
 import { canControlDevice } from "@/lib/device-control-platform";
+import { isGiftTrialDevice } from "@/lib/device-slot-policy";
+import type { OwnedGiftTrial } from "@/api/device-e3-api";
 import { useApp } from "@/store/app";
 import type { Device } from "@/store/types";
 import { confirm as uiConfirm, toast } from "@/store/ui";
@@ -11,6 +13,7 @@ import { getDeviceId } from "@/lib/device-id";
 import { useComputeV2Copy } from "@/i18n/compute-v2";
 import { isSettledRejection } from "@/api/errors";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
+import type { RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import { acquireDeviceCommandKey, finishDeviceCommand } from "@/lib/device-command-key";
 
 /**
@@ -24,6 +27,34 @@ export function useDeviceDeactivation() {
   const app = useApp();
   const deferredCommandInFlight = ref<Set<string>>(new Set());
   const sheetDevice = ref<Device | null>(null);
+  const giftTrialConfirmation = shallowRef<{ target: Device | OwnedGiftTrial; account: RemoteAccountRequest } | null>(null);
+  const giftTrialTarget = computed(() => giftTrialConfirmation.value?.target ?? null);
+  const giftTrialSubmitting = computed(() => {
+    const target = giftTrialTarget.value;
+    return !!target && app.giftTrialStopState("deviceId" in target ? target.deviceId : target.id) === "submitting";
+  });
+  watch(() => app.accountBindingEpoch, () => { giftTrialConfirmation.value = null; }, { flush: "sync" });
+
+  function cancelGiftTrialStop() {
+    if (!giftTrialSubmitting.value) giftTrialConfirmation.value = null;
+  }
+
+  /** Only a confirmation from the gift trial dialog can dispatch this command. */
+  async function confirmGiftTrialStop() {
+    const confirmation = giftTrialConfirmation.value;
+    if (!confirmation || giftTrialSubmitting.value) return;
+    try {
+      await app.stopGiftTrial(confirmation.target, confirmation.account, result => {
+        const copy = t.value.giftTrial;
+        if (result === "not-applied") toast.warn(copy.stopNotApplied, copy.stillRunning);
+        else if (result === "changed") toast.warn(copy.stopChanged);
+        else if (result === "rejected") toast.warn(copy.stopFailed);
+        else toast.success(copy.endedTitle);
+      });
+    } finally {
+      if (giftTrialConfirmation.value === confirmation) giftTrialConfirmation.value = null;
+    }
+  }
 
   function deferredCommandSlot(device: Device, accountKey: string, version: number): string {
     return `${accountKey.trim().toLowerCase()}:deactivate-after-task:${device.id}:${version}`;
@@ -39,7 +70,14 @@ export function useDeviceDeactivation() {
       : app.remoteComputeProtocolVersion === 3 && !device.recoveryPending;
   }
 
-  async function handleDeactivate(d: Device) {
+  async function handleDeactivate(d: Device | OwnedGiftTrial) {
+    if ("deviceId" in d || isGiftTrialDevice(d)) {
+      if (!giftTrialSubmitting.value && app.canStopGiftTrial(d)) {
+        // Owner reads can update the fleet row in place while confirmation is open.
+        giftTrialConfirmation.value = { target: { ...d }, account: app.captureRemoteAccountRequest() };
+      }
+      return;
+    }
     if (!canControlDevice(d)) return;
     if (remoteApiEnabled && deferredCommandBusy(d)) return;
     if (remoteApiEnabled && d.pendingDeactivate && !usesSimulatedStop(d)) {
@@ -72,7 +110,7 @@ export function useDeviceDeactivation() {
 
   function onSheetWait() {
     const d = sheetDevice.value;
-    if (!d || !canControlDevice(d)) return;
+    if (!d || isGiftTrialDevice(d) || !canControlDevice(d)) return;
     if (remoteApiEnabled) {
       void runRemoteDeferredCommand(d);
       return;
@@ -155,7 +193,7 @@ export function useDeviceDeactivation() {
 
   async function onSheetForce() {
     const d = sheetDevice.value;
-    if (!d || !canControlDevice(d)) return;
+    if (!d || isGiftTrialDevice(d) || !canControlDevice(d)) return;
     if (remoteApiEnabled) await runRemoteDeviceCommand(d, "deactivate");
     else if (app.deactivateDevice(d.id)) {
       toast.warn(fmt(t.value.deactivateSheet.toastForced, { name: deviceName(t.value, d) }));
@@ -166,7 +204,7 @@ export function useDeviceDeactivation() {
   }
 
   async function runRemoteDeviceCommand(d: Device, operation: "activate" | "deactivate"): Promise<boolean> {
-    if (!canControlDevice(d)) return false;
+    if (isGiftTrialDevice(d) || !canControlDevice(d)) return false;
     if (!Number.isSafeInteger(d.rowVersion) || Number(d.rowVersion) < 0) {
       toast.error(t.value.myDevices.inventoryRemoteMutationFailed);
       return false;
@@ -236,5 +274,7 @@ export function useDeviceDeactivation() {
     }
   }
 
-  return { sheetDevice, deferredCommandBusy, handleDeactivate, onSheetWait, onSheetForce, runRemoteDeviceCommand };
+  return { sheetDevice, deferredCommandBusy, handleDeactivate, onSheetWait, onSheetForce, runRemoteDeviceCommand,
+    giftTrialTarget, giftTrialSubmitting, cancelGiftTrialStop, confirmGiftTrialStop,
+    canStopGiftTrial: app.canStopGiftTrial, giftTrialStopState: app.giftTrialStopState };
 }

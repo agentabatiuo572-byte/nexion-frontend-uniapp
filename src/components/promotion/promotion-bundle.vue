@@ -244,7 +244,7 @@ function resumesOriginalCheckout(){
 const inventoryNote = computed(() => {
   const placement = inventoryPlacement.value;
   if (!placement) return '';
-  return inventoryPlacementNotice(t.value, placement, app.deviceControlRestricted);
+  return inventoryPlacementNotice(t.value, placement);
 });
 // The dashed 「添加」 tile scrolls to 「继续添加」 and moves focus there (same in-page jump as the rule guides' directory).
 function jumpToSuggestions(){

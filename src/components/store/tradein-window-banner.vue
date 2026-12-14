@@ -36,6 +36,7 @@ import { useApp } from "@/store/app";
 import { PRODUCTS } from "@/mock/products";
 import { computeTradeInCredit, getTradeinSourcePrice, TRADEIN_LADDER_RULES, DEFAULT_TRADEIN_CONFIG } from "@/mock/tradein-config";
 import { getMonthsSince, isTradeInTargetAvailable } from "@/store/product-phase";
+import { isGiftTrialDevice } from "@/lib/device-slot-policy";
 import { useProductPhase } from "@/composables/use-product-phase";
 import { isProductAvailable } from "@/store/product-availability";
 import { navTo } from "@/lib/route";
@@ -63,7 +64,8 @@ async function refreshRemoteBest(): Promise<void> {
       if (app.deviceControlRestricted || app.deviceControlPreflightDenied) return;
       const eligibility = await deviceE3Api.eligibility(product.id);
       if (accountKey !== app.accountKey || accountEpoch !== app.accountBindingEpoch) return;
-      const source = eligibility.sources.find((item) => item.eligible);
+      const source = eligibility.sources.find(item => item.eligible && app.devices.some(device =>
+        device.id === String(item.sourceDeviceId) && !isGiftTrialDevice(device)));
       if (!eligibility.eligible || !source) continue;
       const quote = await deviceE3Api.quote(source.sourceDeviceId, product.id);
       if (accountKey !== app.accountKey || accountEpoch !== app.accountBindingEpoch) return;
@@ -101,6 +103,7 @@ const mockBest = computed<BannerQuote | null>(() => {
   if (!DEFAULT_TRADEIN_CONFIG.enabled) return null;
   let out: { name: string; credit: number; target: string; net: number } | null = null;
   for (const d of app.visibleDevices) {
+    if (isGiftTrialDevice(d)) continue;
     const sourcePrice = getTradeinSourcePrice(d);
     if (sourcePrice <= 0) continue;
     const targets = PRODUCTS.filter(

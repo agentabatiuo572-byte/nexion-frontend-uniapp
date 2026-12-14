@@ -120,6 +120,7 @@ import ClusterLadder from "@/components/store/cluster-ladder.vue";
 import TradeinWindowBanner from "@/components/store/tradein-window-banner.vue";
 import { resolveStoreGoalFocus } from "@/lib/store-goal-focus";
 import { productPublishedDailyUsdtRange } from "@/lib/product-estimates";
+import { isOrdinaryActiveDevice } from "@/lib/device-slot-policy";
 import { highestOwnedHardware, storeUpgrade } from "@/lib/store-upgrade";
 import { findDeviceCatalogProduct } from "@/lib/product-media";
 import { useApp } from "@/store/app";
@@ -289,10 +290,15 @@ const displayProducts = computed(() => {
   return products;
 });
 const ownedCatalogSeries = computed(() => {
-  const productCode = ownedHardware.value?.productCode;
-  if (!productCode) return undefined;
-  return displayCatalog.value?.ownedLadderSeries?.[productCode]
-    ?? displayProducts.value.find(product => product.id === productCode)?.catalogSeriesCode;
+  const ladder = yieldAuthority.value.configuredLadder;
+  if (!ladder) return undefined;
+  const ownedSeries = new Set(ownedDevices.value.flatMap(device => {
+    if (device.kind === "phone" || !isOrdinaryActiveDevice(device) || !device.productCode) return [];
+    const code = displayCatalog.value?.ownedLadderSeries?.[device.productCode]
+      ?? displayProducts.value.find(product => product.id === device.productCode)?.catalogSeriesCode;
+    return code ? [code] : [];
+  }));
+  return [...ladder].reverse().find(row => ownedSeries.has(row.code))?.code;
 });
 const catalogHasProducts = computed(() => displayProducts.value.length > 0);
 const liveYield = computed(() => buildStoreYieldAuthority(

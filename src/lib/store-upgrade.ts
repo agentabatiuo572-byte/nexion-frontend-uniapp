@@ -1,5 +1,6 @@
 import type { Product, ProductSeriesCode } from "@/mock/products";
 import type { Device, DeviceKind } from "@/store/types";
+import { isOrdinaryActiveDevice } from "@/lib/device-slot-policy";
 import { getLifecycleSummary } from "@/store/device-lifecycle";
 
 const HARDWARE: readonly DeviceKind[] = ["stellarbox-s1", "stellarbox-pro", "stellarbox-pro-v2", "stellarrack-p1", "stellarrack-p2"];
@@ -15,7 +16,7 @@ const UPGRADE_SERIES: Partial<Record<DeviceKind, ProductSeriesCode>> = {
   "stellarrack-p2": "RACK_P2",
 };
 export function activePhoneDailyRate(devices: readonly OwnedDevice[]): number {
-  const phone = devices.find((device) => device.kind === "phone" && device.activatedAt !== null);
+  const phone = devices.find((device) => device.kind === "phone" && isOrdinaryActiveDevice(device));
   return phone && Number.isFinite(phone.baseRate) && phone.baseRate > 0 ? phone.baseRate : 0;
 }
 export function storeYieldMultiplier(targetDaily: number, baseDaily: number): number {
@@ -23,7 +24,7 @@ export function storeYieldMultiplier(targetDaily: number, baseDaily: number): nu
     ? Math.floor(targetDaily / baseDaily * 10) / 10 : 0;
 }
 export function highestOwnedHardware(devices: readonly OwnedDevice[]): OwnedDevice | null {
-  return devices.filter((d) => d.activatedAt !== null && HARDWARE.includes(d.kind))
+  return devices.filter((d) => isOrdinaryActiveDevice(d) && HARDWARE.includes(d.kind))
     .reduce<OwnedDevice | null>((best, d) => !best || HARDWARE.indexOf(d.kind) > HARDWARE.indexOf(best.kind) ? d : best, null);
 }
 export function storeUpgrade<T extends OfferedProduct>(products: readonly T[], devices: readonly OwnedDevice[]) {

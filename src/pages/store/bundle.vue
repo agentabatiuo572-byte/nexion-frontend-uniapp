@@ -476,7 +476,7 @@ const bundleTrayNote = computed(() => {
   // After a failed refresh the total and 已省 come from the last confirmed discount tiers: the tray says so above the button,
   // as the trial detail's tray does (R2; 03 §3.4; 04 §4.6). Checkout reads the tiers again before it submits.
   if (!placement) return policyRetained.value && products.value.length > 0 ? t.value.exchange.staleSnapshot : "";
-  return inventoryPlacementNotice(t.value, placement, app.deviceControlRestricted);
+  return inventoryPlacementNotice(t.value, placement);
 });
 const BUNDLE_RECEIPT_RECOVERY_KEY = "nexgrid-bundle-receipt-recovery-v1";
 type BundleReceiptRecovery = { accountKey: string; draft: ReceiptDraft; orderIds: string[] };

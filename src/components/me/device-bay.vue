@@ -18,7 +18,7 @@ import NxTag from "@/components/ui/nx-tag.vue";
 import type { Device } from "@/store/types";
 import { useDeviceProductImage } from "@/composables/use-device-product-image";
 
-const props = defineProps<{ device?: Device; image?: string; name: string; online: boolean; badge?: string; label: string }>();
+const props = defineProps<{ device?: Device; image?: string; name: string; online: boolean; badge?: string; giftBadgeLabel?: string; stopPending?: boolean; label: string }>();
 const emit = defineEmits<{ (e: "open"): void }>();
 // A trial bay has no fleet row; its art comes from the trial product instead.
 const { imageSrc, imageError } = useDeviceProductImage(() => props.device ?? { kind: "phone", productCode: "", capacitySource: "server" } as Device);

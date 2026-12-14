@@ -59,22 +59,26 @@
 </template>
 
 <script setup lang="ts">
-import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { useSlotActionSheet } from "@/store/slot-action-sheet";
 import { computed, nextTick, ref, watch, type CSSProperties } from "vue";
 import { onLoad, onShow, onHide, onUnload } from "@dcloudio/uni-app";
+import type { OwnedGiftTrial } from "@/api/device-e3-api";
+import { remoteApiEnabled } from "@/api/runtime";
 import AppChassis from "@/components/app-chassis.vue";
-import EmptyState from "@/components/empty-state.vue";
-import SubPageHeader from "@/components/sub-page-header.vue";
-import DeviceSlot from "@/components/home/device-slot.vue";
-import DeviceCardPC from "@/components/earn/device-card-pc.vue";
 import CapacityExplainerSheet from "@/components/earn/capacity-explainer-sheet.vue";
-import { navBack, takeNavigationQuery } from "@/lib/route";
-import { deviceDetailBackHref } from "@/lib/device-detail-navigation";
-import { useApp } from "@/store/app";
+import DeviceCardPC from "@/components/earn/device-card-pc.vue";
+import EmptyState from "@/components/empty-state.vue";
+import DeviceSlot from "@/components/home/device-slot.vue";
+import SubPageHeader from "@/components/sub-page-header.vue";
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
 import { useT } from "@/i18n/use-t";
 import { deviceName, deviceGpuLabel } from "@/lib/device-copy";
-import { remoteApiEnabled } from "@/api/runtime";
+import { deviceDetailBackHref } from "@/lib/device-detail-navigation";
+import { isActiveSlotDevice, isGiftTrialDevice } from "@/lib/device-slot-policy";
+import { navBack, navTo, takeNavigationQuery } from "@/lib/route";
+import { advanceMonotonicHighWater, readMonotonicNowMs } from "@/lib/server-deadline-clock";
+import { useApp } from "@/store/app";
+import { useSlotActionSheet } from "@/store/slot-action-sheet";
 
 const app = useApp();
 const t = useT();
@@ -82,16 +86,41 @@ const id = ref("");
 const rawRouteId = ref("");
 const backHref = ref("/pages/earn/earn");
 const loaded = ref(false);
+const visible = ref(false);
 const expanded = ref(true);
-const requestedSection = ref('');
+const requestedSection = ref("");
 const fleetReadStatus = ref<"idle" | "loading" | "ready" | "error">("idle");
+const ownerReadStatus = ref<"idle" | "loading" | "ready" | "not-found" | "error">("idle");
 let fleetReadSequence = 0;
-useAutoRecovery({ failed: () => remoteApiEnabled && !useSlotActionSheet().open && fleetReadStatus.value !== "loading" && (fleetReadStatus.value === "error" || app.remoteFleetStatus === "error" || (app.remoteAssignmentStatus === "error" && !app.remoteAssignmentDenied)), retry: retryFleet, retryNotBefore: () => app.remoteFleetStatus === "error" ? app.fleetRetryNotBefore() : app.assignmentRetryNotBefore() });
+
+// 1s visible clock for active gift-code trial remaining countdown & task progress.
+const now = ref(Date.now());
+const monotonicNow = ref(readMonotonicNowMs());
+useVisibleInterval(() => {
+  if (!isActiveGiftTrial.value) return;
+  now.value = Date.now();
+  monotonicNow.value = advanceMonotonicHighWater(monotonicNow.value, readMonotonicNowMs());
+}, 1000);
+
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !useSlotActionSheet().open && fleetReadStatus.value !== "loading"
+    && (fleetReadStatus.value === "error"
+      || app.remoteFleetStatus === "error"
+      || (app.remoteAssignmentStatus === "error" && !app.remoteAssignmentDenied)),
+  retry: retryFleet,
+  retryNotBefore: () => app.remoteFleetStatus === "error" ? app.fleetRetryNotBefore() : app.assignmentRetryNotBefore(),
+});
+
+useAutoRecovery({
+  failed: () => ownerReadStatus.value === "error" && !device.value && app.giftTrialStopState(id.value) === "idle",
+  retry: readOwner,
+  repeatMs: 30_000,
+});
 
 onLoad((options) => {
   const routeOptions = (options || {}) as Record<string, string>;
   const fallback = new URLSearchParams(takeNavigationQuery("/pages/earn/device-detail"));
-  requestedSection.value = routeOptions.section || fallback.get('section') || '';
+  requestedSection.value = routeOptions.section || fallback.get("section") || "";
   const fallbackId = fallback.get("id") || "";
   const rawId = routeOptions.id || fallbackId;
   rawRouteId.value = rawId;
@@ -109,17 +138,30 @@ onLoad((options) => {
   loaded.value = true;
   preserveDeviceDetailQueryInH5();
 });
-onShow(() => { app.setTaskReadPageVisible("device-detail", true); preserveDeviceDetailQueryInH5(); void retryFleet(); });
-onHide(() => app.setTaskReadPageVisible("device-detail", false));
-onUnload(() => app.setTaskReadPageVisible("device-detail", false));
-watch(() => app.accountBindingEpoch, () => { if (loaded.value) void retryFleet(); });
+onShow(() => {
+  visible.value = true;
+  app.setTaskReadPageVisible("device-detail", true);
+  preserveDeviceDetailQueryInH5();
+  void retryFleet();
+});
+function hideDetail() {
+  visible.value = false;
+  app.setTaskReadPageVisible("device-detail", false);
+}
+onHide(hideDetail);
+onUnload(hideDetail);
+watch(() => app.accountBindingEpoch, () => {
+  ownerReadStatus.value = "idle";
+  sameDeviceMeta.value = null;
+  if (loaded.value && visible.value) void retryFleet();
+});
 
 function focusStatistics() {
   expanded.value = true;
   void nextTick(() => {
-    if (typeof document !== 'undefined') {
-      const target = document.getElementById('device-statistics');
-      target?.scrollIntoView({ block: 'start' });
+    if (typeof document !== "undefined") {
+      const target = document.getElementById("device-statistics");
+      target?.scrollIntoView({ block: "start" });
       target?.focus({ preventScroll: true });
       return;
     }
@@ -151,6 +193,10 @@ function preserveDeviceDetailQueryInH5() {
       query.set("from", source);
       changed = true;
     }
+    if (requestedSection.value === "statistics" && query.get("section") !== "statistics") {
+      query.set("section", "statistics");
+      changed = true;
+    }
     if (!changed) return;
     const path = question < 0 ? hash : hash.slice(0, question);
     window.history.replaceState(window.history.state, "", `${window.location.href.slice(0, -hash.length)}${path}?${query}`);
@@ -158,22 +204,99 @@ function preserveDeviceDetailQueryInH5() {
 }
 
 const device = computed(
-  () => app.visibleDevices.find((item) => item.id === id.value && item.kind !== "phone" && item.activatedAt !== null) ?? null,
+  () => app.visibleDevices.find((item) => item.id === id.value && item.kind !== "phone" && isActiveSlotDevice(item)) ?? null,
 );
 const hasDeviceId = computed(() => id.value.trim().length > 0);
+const ownedGiftTrial = computed(() => (hasDeviceId.value ? app.giftTrialDetail(id.value) ?? null : null));
+const isEndedGiftTrial = computed(() => ownedGiftTrial.value?.state === "ENDED");
+const fleetGiftDevice = computed(() => (device.value && isGiftTrialDevice(device.value) ? device.value : null));
+const activeOwnedGiftTrial = computed<OwnedGiftTrial | null>(() => {
+  const detail = ownedGiftTrial.value;
+  return detail && detail.state === "ACTIVE" ? detail : null;
+});
+const isActiveGiftTrial = computed(() => !isEndedGiftTrial.value && (fleetGiftDevice.value !== null || activeOwnedGiftTrial.value !== null));
+const isOrdinaryDevice = computed(() => !isEndedGiftTrial.value && device.value !== null && !isGiftTrialDevice(device.value));
+const isCachedGiftTrial = computed(() => {
+  if (!hasDeviceId.value) return false;
+  if (ownedGiftTrial.value !== null || app.giftTrialStopState(id.value) !== "idle") return true;
+  const cached = app.devices.find((item) => item.id === id.value);
+  return Boolean(cached && isGiftTrialDevice(cached));
+});
+
+// Retain only this exact device's own product identity for the brief window when a bare stop receipt
+// arrives before the follow-up owner read populates productName/productNo (never borrow another device's fields,
+// and never retain sameProductPurchasable across ended).
+const sameDeviceMeta = ref<{ id: string; epoch: number; name?: string; productNo?: string; imageUrl?: string } | null>(null);
+watch(
+  [id, () => app.accountBindingEpoch, fleetGiftDevice, ownedGiftTrial],
+  ([currentId, epoch, fleetRow, detail]) => {
+    if (!currentId || (sameDeviceMeta.value && (sameDeviceMeta.value.id !== currentId || sameDeviceMeta.value.epoch !== epoch))) {
+      sameDeviceMeta.value = null;
+    }
+    if (!currentId) return;
+    if (fleetRow) {
+      sameDeviceMeta.value = {
+        id: currentId,
+        epoch,
+        name: deviceName(t.value, fleetRow),
+        productNo: fleetRow.productNo ?? fleetRow.productCode,
+        imageUrl: fleetRow.imageUrl,
+      };
+    } else if (detail && ("productName" in detail || "productNo" in detail)) {
+      sameDeviceMeta.value = {
+        id: currentId,
+        epoch,
+        name: detail.productName ?? sameDeviceMeta.value?.name,
+        productNo: detail.productNo ?? sameDeviceMeta.value?.productNo,
+        imageUrl: sameDeviceMeta.value?.imageUrl,
+      };
+    }
+  },
+  { immediate: true },
+);
+
+const endedOwnedTrial = computed<OwnedGiftTrial | null>(() => {
+  const detail = ownedGiftTrial.value;
+  return detail && detail.state === "ENDED" && "source" in detail ? detail : null;
+});
+const endedProductName = computed(() => endedOwnedTrial.value?.productName ?? sameDeviceMeta.value?.name ?? null);
+const endedProductNo = computed(() => endedOwnedTrial.value?.productNo ?? sameDeviceMeta.value?.productNo ?? null);
+const endedImageUrl = computed(() => sameDeviceMeta.value?.imageUrl ?? null);
+
+// Use availability and SKU from the same snapshot. A bare stop receipt grants neither.
+const buyProductNo = computed(() => {
+  const trial = isEndedGiftTrial.value ? endedOwnedTrial.value : fleetGiftDevice.value ?? activeOwnedGiftTrial.value;
+  return trial?.sameProductPurchasable === true ? trial.productNo : undefined;
+});
+const showBuySameBar = computed(() => !!buyProductNo.value);
+
 const waitingForFleet = computed(() => remoteApiEnabled && hasDeviceId.value
   && loaded.value
+  && !isActiveGiftTrial.value
+  && !isEndedGiftTrial.value
   && (fleetReadStatus.value === "idle" || fleetReadStatus.value === "loading"
+    || ownerReadStatus.value === "loading"
     || (fleetReadStatus.value === "ready" && (app.remoteFleetStatus === "idle" || app.remoteFleetStatus === "loading"))));
 const fleetFailed = computed(() => remoteApiEnabled && hasDeviceId.value
   && loaded.value
-  && (fleetReadStatus.value === "error" || app.remoteFleetStatus === "error"));
-const showNotFound = computed(() => loaded.value && !device.value
+  && !isActiveGiftTrial.value
+  && !isEndedGiftTrial.value
+  && (fleetReadStatus.value === "error" || ownerReadStatus.value === "error" || app.remoteFleetStatus === "error"));
+const showNotFound = computed(() => loaded.value
+  && !device.value
+  && !isActiveGiftTrial.value
+  && !isEndedGiftTrial.value
+  && !waitingForFleet.value
+  && !fleetFailed.value
   && (!remoteApiEnabled || !hasDeviceId.value
-    || (fleetReadStatus.value === "ready" && app.remoteFleetStatus === "ready")));
-const deviceTitle = computed(() =>
-  device.value ? deviceName(t.value, device.value) : t.value.earn.deviceDetailTitle,
-);
+    || ownerReadStatus.value === "not-found"));
+
+const deviceTitle = computed(() => {
+  if (isEndedGiftTrial.value) return endedProductName.value || t.value.earn.deviceDetailTitle;
+  if (fleetGiftDevice.value) return deviceName(t.value, fleetGiftDevice.value);
+  if (activeOwnedGiftTrial.value) return activeOwnedGiftTrial.value.productName || t.value.earn.deviceDetailTitle;
+  return device.value ? deviceName(t.value, device.value) : t.value.earn.deviceDetailTitle;
+});
 const deviceSubtitle = computed(() =>
   device.value ? deviceGpuLabel(t.value, device.value) : "",
 );
@@ -182,6 +305,45 @@ const backLabel = computed(() => backHref.value === "/pages/index/index" ? t.val
 function goBack() {
   navBack(backHref.value);
 }
+
+function onBuySameModel() {
+  const productNo = buyProductNo.value;
+  if (productNo) void navTo(`/pages/store/detail?id=${encodeURIComponent(productNo)}`);
+}
+
+async function readOwner() {
+  if (!visible.value || device.value || app.giftTrialStopState(id.value) !== "idle") return;
+  const epoch = app.accountBindingEpoch;
+  ownerReadStatus.value = "loading";
+  try {
+    const trial = await app.readGiftTrial(id.value);
+    if (epoch === app.accountBindingEpoch) ownerReadStatus.value = trial ? "ready" : "not-found";
+  } catch {
+    if (epoch === app.accountBindingEpoch) ownerReadStatus.value = "error";
+  }
+}
+
+// A successful stop only returns the terminal facts. Fetch the current product offer separately.
+watch(ownedGiftTrial, (detail, previous) => {
+  if (detail?.state === "ENDED" && !("source" in detail)) void readOwner();
+  // An expiry read can also clear an owner-only snapshot on HTTP 404.
+  if (previous && !detail && !device.value && fleetReadStatus.value === "ready") ownerReadStatus.value = "not-found";
+});
+watch(device, (row, previous) => {
+  if (previous && !row && !isEndedGiftTrial.value && fleetReadStatus.value === "ready"
+    && app.remoteFleetStatus === "ready") void readOwner();
+});
+
+watch(
+  () => visible.value && requestedSection.value === "statistics"
+    && (isActiveGiftTrial.value || (isOrdinaryDevice.value && !waitingForFleet.value && !fleetFailed.value)),
+  ready => {
+    if (!ready) return;
+    requestedSection.value = "";
+    focusStatistics();
+  },
+  { flush: "post" },
+);
 
 async function retryFleet() {
   if (!remoteApiEnabled || !hasDeviceId.value || !loaded.value) return;
@@ -195,10 +357,7 @@ async function retryFleet() {
   const current = app.captureRemoteAccountRequest();
   if (sequence !== fleetReadSequence || request.accountKey !== current.accountKey || request.epoch !== current.epoch) return;
   fleetReadStatus.value = refreshed && app.remoteFleetStatus === "ready" ? "ready" : "error";
-  if (fleetReadStatus.value === 'ready' && requestedSection.value === 'statistics') {
-    requestedSection.value = '';
-    focusStatistics();
-  }
+  if (fleetReadStatus.value === "ready" && !device.value) await readOwner();
 }
 
 const loadingStyle: CSSProperties = {

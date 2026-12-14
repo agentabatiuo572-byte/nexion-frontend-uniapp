@@ -3,6 +3,7 @@ import { formatAmount } from "@/lib/amount-display";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
 import { deviceName } from "@/lib/device-copy";
+import { isGiftTrialDevice } from "@/lib/device-slot-policy";
 import { canControlDevice } from "@/lib/device-control-platform";
 import { useApp } from "@/store/app";
 import { useTradeinSheet } from "@/store/tradein-sheet";
@@ -25,6 +26,10 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { paymentAccessReady, paymentReadFailure, type PaymentAccess } from "@/store/payment-password";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { registerPageRecovery } from "@/lib/active-page-refresh";
+
+function canTradeinDevice(device: Device) {
+  return !isGiftTrialDevice(device) && canControlDevice(device);
+}
 
 type TradeinRead = { access: PaymentAccess; cause?: unknown; retryAt: number };
 export type TradeinStripQuoteRead = {
@@ -73,7 +78,7 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
     return remoteEligibilityMounted && enabled() && !app.deviceControlRestricted && isCurrentAccountScope(row.account)
       && row.context === remoteEligibilityContextKey() && productCatalogState.status === "ready"
       && remoteEligibilityRows.value.get(id)?.request === row.request
-      && !!device && canControlDevice(device) && row.sourceKey === remoteEligibilitySourceKey(device);
+      && !!device && canTradeinDevice(device) && row.sourceKey === remoteEligibilitySourceKey(device);
   }
   async function refreshRemoteTradeinQuote(id: number, recoverDenied = false): Promise<void> {
     const row = remoteEligibilityRows.value.get(id);
@@ -123,11 +128,11 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
       if (row.access.status === "denied") row.quote = null;
     }
   }
-  async function refreshRemoteTradeinEligibility(sourceIds = app.devices.filter(canControlDevice).map(device => Number(device.id)),
+  async function refreshRemoteTradeinEligibility(sourceIds = app.devices.filter(canTradeinDevice).map(device => Number(device.id)),
     retry = false, recoverDenied = false): Promise<void> {
     const eligibleSourceIds = sourceIds.filter(id => {
       const device = app.devices.find(item => Number(item.id) === id);
-      return !!device && canControlDevice(device);
+      return !!device && canTradeinDevice(device);
     });
     if (!remoteApiEnabled || !enabled() || app.deviceControlRestricted || !remoteEligibilityMounted || !foregroundReadAllowed() || eligibleSourceIds.length === 0) return;
     const request = ++remoteEligibilityRequest;
@@ -193,7 +198,7 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
   }
 
   watch(
-    () => enabled() && !app.deviceControlRestricted && JSON.stringify([remoteEligibilityContextKey(), app.devices.map(remoteEligibilitySourceKey)]),
+    () => enabled() && !app.deviceControlRestricted && JSON.stringify([remoteEligibilityContextKey(), app.devices.filter(canTradeinDevice).map(remoteEligibilitySourceKey)]),
     (value, _previous, onCleanup) => {
       let current = true;
       onCleanup(() => { current = false; });
@@ -204,7 +209,7 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
       }
       remoteEligibilityContext = context;
       if (!value || !remoteApiEnabled) return;
-      const devices = new Map(app.devices.filter(canControlDevice).map(device => [Number(device.id), device]));
+      const devices = new Map(app.devices.filter(canTradeinDevice).map(device => [Number(device.id), device]));
       for (const [id, row] of remoteEligibilityRows.value) {
         const device = devices.get(id);
         if (!device || row.sourceKey !== remoteEligibilitySourceKey(device)) remoteEligibilityRows.value.delete(id);
@@ -219,7 +224,7 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
   watch(() => enabled() && !app.deviceControlRestricted && app.devices.map(device => [device.id, device.cumulativeEarningsUsdt]), () => {
     if (!remoteApiEnabled || app.deviceControlRestricted) return;
     for (const device of app.devices) {
-      if (!canControlDevice(device)) continue;
+      if (!canTradeinDevice(device)) continue;
       const row = remoteEligibilityRows.value.get(Number(device.id));
       if (row?.target && row.earnings !== device.cumulativeEarningsUsdt) void refreshRemoteTradeinQuote(Number(device.id));
     }
@@ -262,7 +267,7 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
     tradeinDisabledText?: string;
     tradeinQuoteRead?: TradeinStripQuoteRead;
   } {
-    if (!canControlDevice(d)) return {};
+    if (!canTradeinDevice(d)) return {};
     if (remoteApiEnabled) {
       const id = Number(d.id);
       const row = remoteEligibilityRows.value.get(id);
@@ -308,7 +313,7 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
   }
 
   function handleTradein(d: Device, beforeOpen?: () => void) {
-    if (!canControlDevice(d) || remoteApiEnabled && !tradeinStrip(d).tradeinCtaLabel) return;
+    if (!canTradeinDevice(d) || remoteApiEnabled && !tradeinStrip(d).tradeinCtaLabel) return;
     beforeOpen?.();
     try {
       const href = originalCapacityCheckoutHref(app.accountKey);

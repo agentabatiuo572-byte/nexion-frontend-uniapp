@@ -46,7 +46,7 @@ const tasksReady = computed(() => !remoteApiEnabled || app.remoteAssignmentHasSn
 // Lite hides phone devices and their tasks (rule: device-level views hide phones).
 const rows = computed(() => !tasksReady.value ? [] : app.visibleDevices.filter((device) => device.kind !== "phone").flatMap((device) => {
   const task = device.currentTask;
-  if (!task || task.status === "PAUSED" || device.interruptedAt != null) return [];
+  if (device.giftTrialStopPending || !task || task.status === "PAUSED" || device.interruptedAt != null) return [];
   const taskNow = device.taskServerNow != null && device.taskServerNowReceivedAt != null
     ? projectServerNow(device.taskServerNow, device.taskServerNowReceivedAt, monotonicNow.value) : now.value;
   const validUntil = device.kind === "phone" ? device.phoneValidUntil : null;

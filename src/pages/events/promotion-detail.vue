@@ -288,6 +288,7 @@ import NxIcon from '@/components/ui/nx-icon.vue';
 import { useDataVisibility } from '@/store/data-visibility';
 import { apiRuntimeConfig, promotionApi, remoteApiEnabled, sessionVault } from '@/api/runtime';
 import type { PublicPromotion, PublicPurchaseRule, ReferralProgress } from '@/api/promotion-contracts';
+import { isGiftTrialDevice } from '@/lib/device-slot-policy';
 import { useApp } from '@/store/app';
 import { useLocaleStore } from '@/store/locale';
 import { refreshProductCatalog } from '@/store/product-catalog';
@@ -553,7 +554,7 @@ const products = computed(() => {
 const ownedDevices = computed(() => {
   void app.accountKey; void app.accountBindingEpoch;
   if (!sessionVault.read() || !app.remoteFleetHasSnapshot) return null;
-  return app.devices.filter(device => device.kind !== 'phone' && device.kind !== 'pc-gpu');
+  return app.devices.filter(device => !isGiftTrialDevice(device) && device.kind !== 'phone' && device.kind !== 'pc-gpu');
 });
 const slab = computed(() => {
   const a = activity.value, r = rule.value;

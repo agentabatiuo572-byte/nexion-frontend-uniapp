@@ -66,18 +66,22 @@ import { onShow } from "@/composables/use-tab-page-lifecycle";
 import { useDataVisibility } from "@/store/data-visibility";
 import { navTo } from "@/lib/route";
 import { useT } from "@/i18n/use-t";
-import { fmt } from "@/i18n/format";
+import { fmt, fmtMoney } from "@/i18n/format";
 import { useApp } from "@/store/app";
 import { remoteApiEnabled } from "@/api/runtime";
 import { useAuditUiCopy } from "@/i18n/audit-ui";
+import { useComputeV2Copy } from "@/i18n/compute-v2";
 import { useTrialFleetCopy } from "@/i18n/trial-fleet";
 import { formatTrialCountdown } from "@/i18n/trial-lifecycle";
 import { formatAmount } from "@/lib/amount-display";
 import { getProductMedia } from "@/lib/product-media";
+import { isGiftTrialDevice } from "@/lib/device-slot-policy";
+import { deviceOnlineState } from "@/lib/hashpower";
 import { useSlotActionSheet } from "@/store/slot-action-sheet";
 import { useFleetSlots, type FleetSlot } from "@/composables/use-fleet-slots";
 import { useLoopsInView } from "@/composables/use-loops-in-view";
-import { deviceTaskRunning } from "@/lib/task-progress";
+import { deviceTaskRecovering, deviceTaskRunning } from "@/lib/task-progress";
+import type { Device } from "@/store/types";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import SlotRing from "@/components/slot-ring.vue";
@@ -88,6 +92,7 @@ import FleetReelCard from "./fleet-reel-card.vue";
 const visibility = useDataVisibility();
 const t = useT();
 const copy = useAuditUiCopy();
+const computeCopy = useComputeV2Copy();
 const trialCopy = useTrialFleetCopy();
 const app = useApp();
 useAutoRecovery({ failed: () => remoteApiEnabled && !useSlotActionSheet().open && (app.remoteFleetStatus === "error" || (app.remoteAssignmentStatus === "error" && !app.remoteAssignmentDenied)), retry: () => app.refreshRemoteFleet(undefined, { coalesce: true }), retryNotBefore: () => app.remoteFleetStatus === "error" ? app.fleetRetryNotBefore() : app.assignmentRetryNotBefore() });
@@ -100,14 +105,47 @@ const loopRef = loops.elRef;
 const expanded = ref(false);
 onShow(() => { expanded.value = false; });
 
+const isGiftTrialStopPending = (device: Device) => isGiftTrialDevice(device)
+  && (Boolean(device.giftTrialStopPending) || app.giftTrialStopState(device.id) === "pending");
+const isSlotGiftTrial = (slot: FleetSlot): slot is Extract<FleetSlot, { kind: "device" }> =>
+  slot.kind === "device" && isGiftTrialDevice(slot.device);
+const isSlotStopPending = (slot: FleetSlot) =>
+  slot.kind === "device" && isGiftTrialStopPending(slot.device);
+const slotOnline = (slot: FleetSlot) =>
+  slot.kind === "trial" ? slot.online : slot.kind === "device" ? (slot.online && !isGiftTrialStopPending(slot.device)) : false;
+
 const tasksReady = computed(() => !remoteApiEnabled || app.remoteAssignmentStatus === "ready"
   || (app.remoteAssignmentStatus === "loading" && app.remoteAssignmentHasSnapshot));
 const freeSlotsText = computed(() => fmt(t.value.myDevices.emptySlots, { n: fleet.freeSlots.value }));
-const onlineText = computed(() => !fleet.fleetReady.value ? "—" : fmt(t.value.myDevices.activatedLabel, { n: fleet.occupied.value.filter((slot) => (slot.kind === "trial" || slot.kind === "device") && slot.online).length }));
-// Job state is only stated once the task snapshot is confirmed; paused, queued, interrupted or recovering jobs are not running.
+const onlineText = computed(() => !fleet.fleetReady.value ? "—"
+  : fmt(t.value.myDevices.activatedLabel, { n: fleet.occupied.value.filter(slotOnline).length }));
+// Job state is only stated once the task snapshot is confirmed; paused, queued, interrupted, recovering or stop-pending jobs are not running.
 const jobsText = computed(() => tasksReady.value && fleet.fleetReady.value
-  ? fmt(copy.value.jobs, { n: fleet.devices.value.filter(deviceTaskRunning).length }) : "—");
+  ? fmt(copy.value.jobs, { n: fleet.devices.value.filter((device) => !isGiftTrialStopPending(device) && deviceTaskRunning(device)).length }) : "—");
 const dockLabel = computed(() => `${expanded.value ? t.value.home.collapseMyDevices : t.value.home.expandMyDevices}: ${onlineText.value}, ${jobsText.value}`);
+
+function giftReelStatusText(slot: Extract<FleetSlot, { kind: "device" }>): string {
+  if (isSlotStopPending(slot)) return t.value.earn.runtimeUnknown;
+  if (deviceTaskRecovering(slot.device)) return computeCopy.value.statuses.RECOVERING;
+  if (deviceOnlineState(slot.device, Date.now(), fleet.fleetReady.value) === "unknown") return t.value.earn.runtimeUnknown;
+  return slotOnline(slot) ? t.value.earn.online : t.value.home.deviceOffline;
+}
+function giftReelTodayText(device: Device): string {
+  if (!fleet.fleetReady.value || device.todayEarnings == null || !Number.isFinite(device.todayEarnings)) return visibility.mask("—");
+  return visibility.mask((device.todayEarnings > 0 ? "+" : "") + fmtMoney(device.todayEarnings));
+}
+function giftReelJobText(slot: Extract<FleetSlot, { kind: "device" }>): string {
+  const device = slot.device;
+  if (isGiftTrialStopPending(device)) return "—";
+  if (deviceTaskRecovering(device)) return computeCopy.value.statuses.RECOVERING;
+  if (!slotOnline(slot) || !tasksReady.value || device.assignmentKnown === false) return "—";
+  const task = device.currentTask;
+  if (!task) return t.value.home.jobIdle;
+  if (deviceTaskRunning(device)) return t.value.home.jobRunning;
+  if (device.interruptedAt != null) return t.value.earn.reconnecting;
+  if (task.status === "PAUSED") return t.value.earn.phoneTaskPaused;
+  return task.status ? computeCopy.value.statuses[task.status] : t.value.home.jobRunning;
+}
 
 const trialArt = computed(() => getProductMedia(fleet.trial.productId.value)?.src ?? null);
 const trialStatusText = computed(() => !fleet.trial.presentationReady.value ? trialCopy.value.statusUnknown
@@ -128,6 +166,7 @@ function avatarClass(slot: FleetSlot) {
   return slot.online ? "" : "hf-av--off";
 }
 function goManage() { navTo("/pages/me/devices"); }
+function goDevice(id: string) { navTo(`/pages/earn/device-detail?id=${encodeURIComponent(id)}&from=home`); }
 function goTrial() { navTo("/pages/me/trial"); }
 function goEarn() { navTo("/pages/earn/earn"); }
 function addDevice() { useSlotActionSheet().openForSlot(); }

@@ -1,7 +1,8 @@
 import { computed } from "vue";
 import { remoteApiEnabled } from "@/api/runtime";
 import { useApp } from "@/store/app";
-import { isActiveSlotDevice } from "@/lib/device-slot-policy";
+import { isActiveSlotDevice, isGiftTrialDevice, isOrdinaryActiveDevice } from "@/lib/device-slot-policy";
+import { canControlDevice } from "@/lib/device-control-platform";
 import { deviceOnlineState } from "@/lib/hashpower";
 import { deviceTaskRecovering } from "@/lib/task-progress";
 import type { Device } from "@/store/types";
@@ -15,6 +16,24 @@ export type FleetSlot =
   | { kind: "reserved" }
   | { kind: "empty" };
 
+export function onlyControllableSlotsAreGiftTrials(devices: readonly Device[]) {
+  const controllable = devices.filter(device => isActiveSlotDevice(device) && canControlDevice(device));
+  return controllable.length > 0 && controllable.every(isGiftTrialDevice);
+}
+
+function fleetSnapshotReady(app: ReturnType<typeof useApp>) {
+  return !remoteApiEnabled || app.remoteFleetStatus === "ready"
+    || (app.remoteFleetStatus === "loading" && app.remoteFleetHasSnapshot);
+}
+
+/** Purchase notices and the inventory picker must agree on which slots can be freed. */
+export function slotReplacementCandidates() {
+  const app = useApp();
+  if (app.deviceControlRestricted || (remoteApiEnabled && !app.remoteFleetHasSnapshot) || !fleetSnapshotReady(app)) return [];
+  return app.visibleDevices.filter(device => device.kind !== "phone" && isOrdinaryActiveDevice(device) && canControlDevice(device)
+    && deviceOnlineState(device, Date.now()) === "online" && !device.pendingDeactivate && !device.replacement);
+}
+
 /**
  * Slot order shared by the Home "My devices" ring, avatars and reel and the Earn ring:
  * trial → Online devices → other occupied devices → occupied but unclassified → slots being provisioned → empty.
@@ -24,8 +43,7 @@ export function useFleetSlots() {
   const app = useApp();
   const trial = useTrialPresentation();
   // Read-only presentation keeps the bound account's last confirmed fleet while a refresh is pending.
-  const fleetReady = computed(() => !remoteApiEnabled || app.remoteFleetStatus === "ready"
-    || (app.remoteFleetStatus === "loading" && app.remoteFleetHasSnapshot));
+  const fleetReady = computed(() => fleetSnapshotReady(app));
   const fleetVisible = computed(() => !remoteApiEnabled || app.remoteFleetHasSnapshot);
   const countReady = computed(() => fleetReady.value && (app.remoteSlotsUsed != null || trial.reservedSlots.value !== null));
   const slotsUsed = computed(() => app.remoteSlotsUsed ?? app.activeSlotCount + (trial.reservedSlots.value ?? 0));
@@ -33,6 +51,10 @@ export function useFleetSlots() {
   // Lite hides phones in device views by explicit kind. A hidden phone keeps its server slot: it stays in
   // slotsUsed and is drawn as an occupied, unclassified ("pending") slot once the count is confirmed.
   const devices = computed(() => fleetVisible.value ? app.visibleDevices.filter((device) => device.kind !== "phone" && isActiveSlotDevice(device)) : []);
+  const onlyGiftTrialsControllable = computed(() => onlyControllableSlotsAreGiftTrials(devices.value));
+  const canDeactivateActive = computed(() => devices.value.some(device => isOrdinaryActiveDevice(device) && canControlDevice(device)
+    && !(remoteApiEnabled && device.pendingDeactivate) && !device.replacement));
+  const replacementCandidates = computed(slotReplacementCandidates);
   const occupied = computed<FleetSlot[]>(() => {
     const rows = devices.value.map((device): FleetSlot => ({ kind: "device", device,
       online: !deviceTaskRecovering(device) && deviceOnlineState(device, Date.now(), fleetReady.value) === "online" }));
@@ -65,5 +87,6 @@ export function useFleetSlots() {
     return list.slice(0, app.slotCap);
   });
   const freeSlots = computed(() => Math.max(0, app.slotCap - slotsUsed.value));
-  return { trial, fleetReady, fleetVisible, countReady, slotsUsed, freeSlots, trialOnline, devices, occupied, slots };
+  return { trial, fleetReady, fleetVisible, countReady, slotsUsed, freeSlots, trialOnline, devices, occupied, slots,
+    replacementCandidates, canDeactivateActive, onlyGiftTrialsControllable };
 }

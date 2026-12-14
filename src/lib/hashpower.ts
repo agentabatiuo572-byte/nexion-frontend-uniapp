@@ -76,11 +76,12 @@ export function deviceOnlineState(
     runtimeStatus?: "ONLINE" | "OFFLINE" | "UNKNOWN";
     activatedAt?: number | null;
     activationUnconfirmed?: boolean;
+    giftTrialStopPending?: boolean;
   },
   _now: number,
   runtimeConfirmed = true,
 ): "online" | "offline" | "unknown" {
-  if (!runtimeConfirmed || device.activationUnconfirmed || device.activatedAt === undefined) return "unknown";
+  if (!runtimeConfirmed || device.giftTrialStopPending || device.activationUnconfirmed || device.activatedAt === undefined) return "unknown";
   return device.activatedAt === null ? "offline" : "online";
 }
 

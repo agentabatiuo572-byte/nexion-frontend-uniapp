@@ -4,6 +4,9 @@ import { ApiError } from "./errors";
 import type { ApiEnvironment } from "./runtime-config";
 import { matchesRuntimeProvenance } from "./runtime-provenance";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
+import { parseServerTimestamp } from "./server-time";
+import { readMonotonicNowMs } from "@/lib/server-deadline-clock";
+import { parseProductNo } from "@/lib/product-number";
 
 const E3_FLEET_SOURCE = "nx_user_device + nx_compute_receipt + nx_compute_e3_config";
 
@@ -30,10 +33,47 @@ export interface DeviceReplacementResult {
   newDeviceId: number;
 }
 
-export interface CanonicalE3Device {
+export const GIFT_TRIAL_SOURCE = "GIFT_CODE_TRIAL";
+
+export interface GiftTrialFields {
+  source?: string;
+  productNo?: string;
+  dailyUvt?: string;
+  availableActions?: "STOP_NOW"[];
+  sameProductPurchasable?: boolean;
+}
+
+export interface GiftTrialFleetFields extends GiftTrialFields {
+  trialStartedAt?: number;
+  trialEndsAt?: number;
+}
+
+export interface GiftTrialEnd {
+  deviceId: string;
+  state: "ENDED";
+  endedAt: number;
+  reason: "USER_STOPPED" | "EXPIRED";
+}
+
+export type GiftTrialStopReceipt = GiftTrialEnd & { reason: "USER_STOPPED" };
+
+/** Owner reads have no fleet runtime, earnings or assignment facts. */
+export type OwnedGiftTrial = GiftTrialFields & {
+  source: typeof GIFT_TRIAL_SOURCE;
+  deviceId: string;
+  instanceNo?: string;
+  productName?: string;
+  startedAt?: number;
+  endsAt?: number;
+  rowVersion?: number;
+  serverNow?: number;
+  receivedAt: number;
+} & ({ state: "ACTIVE"; endedAt: null; reason: null } | GiftTrialEnd);
+
+export interface CanonicalE3Device extends GiftTrialFleetFields {
   id: number;
-  rowVersion: number;
-  instanceNo: string;
+  rowVersion?: number;
+  instanceNo?: string;
   name: string;
   deviceType: string;
   productCode: string;
@@ -214,6 +254,9 @@ const FLEET_PATH = "/api/devices/earnings";
 
 export interface DeviceE3Api {
   fleet(): Promise<CanonicalE3Fleet>;
+  /** Only HTTP 404 resolves to null. Other read failures reject. */
+  giftTrial(deviceId: string): Promise<OwnedGiftTrial | null>;
+  stopGiftTrial(deviceId: string, expectedVersion: number, idempotencyKey: string): Promise<GiftTrialStopReceipt>;
   fleetReadCooldownUntil(): number | undefined;
   tradeinConfig(): Promise<CanonicalTradeinConfig>;
   eligibility(targetProductNo: string): Promise<CanonicalTradeinEligibility>;
@@ -307,6 +350,54 @@ function stringMap(value: unknown): Record<string, string> {
   return result;
 }
 
+function trialTime(value: unknown): number | undefined {
+  if (value == null) return undefined;
+  const raw = string(value);
+  if (!/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(raw)) return invalid();
+  return parseServerTimestamp(raw) ?? invalid();
+}
+
+function trialFields(row: Record<string, unknown>): GiftTrialFields {
+  const { dailyUvt, availableActions } = row;
+  if (dailyUvt != null && (typeof dailyUvt !== "string" || !/^\d+(?:\.\d{1,6})?$/.test(dailyUvt))) return invalid();
+  if (availableActions != null && !Array.isArray(availableActions)) return invalid();
+  return {
+    productNo: parseProductNo(row.productNo ?? row.productCode),
+    dailyUvt: dailyUvt ?? undefined,
+    availableActions: availableActions?.filter((action): action is "STOP_NOW" => action === "STOP_NOW"),
+    sameProductPurchasable: row.sameProductPurchasable == null ? undefined : boolean(row.sameProductPurchasable),
+  };
+}
+
+function trialDeviceId(id: string): string {
+  if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return invalid();
+  return id;
+}
+
+function trialEnd(row: Record<string, unknown>, deviceId: string): GiftTrialEnd {
+  const endedAt = trialTime(row.endedAt);
+  if (String(integer(row.deviceId, 1)) !== deviceId || row.state !== "ENDED" || endedAt == null
+    || (row.reason !== "USER_STOPPED" && row.reason !== "EXPIRED")) return invalid();
+  return { deviceId, state: "ENDED", endedAt, reason: row.reason };
+}
+
+function ownedTrial(value: unknown, deviceId: string, serverNow?: number): OwnedGiftTrial {
+  const row = record(value);
+  if (String(integer(row.deviceId, 1)) !== deviceId) return invalid();
+  const fields = {
+    ...trialFields(row), deviceId, source: GIFT_TRIAL_SOURCE,
+    instanceNo: nullableString(row.instanceNo) ?? undefined,
+    productName: nullableString(row.productName) ?? undefined,
+    startedAt: trialTime(row.startedAt),
+    endsAt: trialTime(row.endsAt),
+    rowVersion: row.rowVersion == null ? undefined : integer(row.rowVersion),
+    serverNow, receivedAt: readMonotonicNowMs(),
+  } as const;
+  if (row.state === "ACTIVE" && row.endedAt === null && row.reason === null)
+    return { ...fields, state: "ACTIVE", endedAt: null, reason: null };
+  return { ...fields, ...trialEnd(row, deviceId) };
+}
+
 function device(value: unknown): CanonicalE3Device {
   const source = record(value);
   if (!Object.prototype.hasOwnProperty.call(source, "capacitySubsidyEndsAt")) return invalid();
@@ -326,12 +417,19 @@ function device(value: unknown): CanonicalE3Device {
       ...(pending.newExpectedVersion != null && { newExpectedVersion: integer(pending.newExpectedVersion) }) };
   }
   const timing = source.slotReplacementTiming;
+  const giftTrial = source.source === GIFT_TRIAL_SOURCE;
   return {
     id,
+    ...(typeof source.source === "string" && { source: source.source }),
+    ...(giftTrial && {
+      ...trialFields(source),
+      trialStartedAt: trialTime(source.trialStartedAt),
+      trialEndsAt: trialTime(source.trialEndsAt),
+    }),
     ...(replacement && { replacement }),
     ...(timing === "IMMEDIATE" || timing === "PENDING" || timing === "UNKNOWN" ? { slotReplacementTiming: timing } : {}),
-    rowVersion: integer(source.rowVersion),
-    instanceNo: string(source.instanceNo),
+    rowVersion: giftTrial && source.rowVersion == null ? undefined : integer(source.rowVersion),
+    instanceNo: giftTrial && source.instanceNo == null ? undefined : string(source.instanceNo),
     name: string(source.name),
     deviceType: string(source.deviceType),
     productCode: string(source.productCode),
@@ -360,7 +458,8 @@ function device(value: unknown): CanonicalE3Device {
     capacitySubsidyDays: integer(source.capacitySubsidyDays),
     capacitySubsidyRemainingDays: integer(source.capacitySubsidyRemainingDays),
     capacitySubsidyEndsAt: integerTimestamp(source.capacitySubsidyEndsAt),
-    actualPaidUsdt: number(source.actualPaidUsdt),
+    actualPaidUsdt: giftTrial && typeof source.actualPaidUsdt === "string" && /^0(?:\.0{1,6})?$/.test(source.actualPaidUsdt)
+      ? 0 : number(source.actualPaidUsdt),
     cumulativeOutputUsdt: number(source.cumulativeOutputUsdt),
   };
 }
@@ -756,6 +855,30 @@ export function createDeviceE3Api(client: ApiClient, mode: ApiEnvironment = "pro
   return {
     async fleet() {
       return fleet(await client.request<unknown>({ path: FLEET_PATH }), mode);
+    },
+    async giftTrial(deviceId) {
+      try {
+        return await client.request<OwnedGiftTrial>({
+          path: `/api/devices/gift-trials/${trialDeviceId(deviceId)}`,
+          parseResponseData: (data, _status, _envelope, serverNow) => ownedTrial(data, deviceId, serverNow),
+        });
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.kind === "http" && cause.status === 404) return null;
+        throw cause;
+      }
+    },
+    async stopGiftTrial(deviceId, expectedVersion, idempotencyKey) {
+      const key = idempotencyKey.trim();
+      if (!key) throw new ApiError({ kind: "configuration", message: "IDEMPOTENCY_KEY_REQUIRED" });
+      const receipt = trialEnd(record(await client.request<unknown>({
+        method: "POST",
+        path: `/api/device/${trialDeviceId(deviceId)}/deactivate`,
+        body: { expectedVersion: integer(expectedVersion) },
+        idempotencyKey: key,
+        retryAfterAuth: "refresh-only",
+      })), deviceId);
+      if (receipt.reason !== "USER_STOPPED") return invalid("GIFT_TRIAL_STOP_RESPONSE_INVALID");
+      return { ...receipt, reason: receipt.reason };
     },
     fleetReadCooldownUntil() {
       return client.readCooldownUntil?.(FLEET_PATH);

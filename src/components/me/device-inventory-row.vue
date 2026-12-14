@@ -137,13 +137,17 @@
 <script setup lang="ts">
 import DeviceUnclassifiedCard from "@/components/device-unclassified-card.vue";
 import NxIcon from "@/components/ui/nx-icon.vue";
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, useSlots, watch } from "vue";
+import { useApp } from "@/store/app";
 import type { Device } from "@/store/types";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxSheet from "@/components/ui/nx-sheet.vue";
 import { useT } from "@/i18n/use-t";
-import { fmt, fmtMoney } from "@/i18n/format";
+import { dateLocale, fmt, fmtMoney } from "@/i18n/format";
 import { formatGroupedAmount } from "@/lib/amount-display";
+import { formatDayMonth, formatDisplayTime } from "@/lib/display-date";
+import { formatTrialDeadline } from "@/lib/trial-date";
+import { isGiftTrialDevice } from "@/lib/device-slot-policy";
 import { deviceName } from "@/lib/device-copy";
 import { useDataVisibility } from "@/store/data-visibility";
 import { deviceOnlineState } from "@/lib/hashpower";
@@ -198,32 +202,106 @@ const props = withDefaults(
   { disabled: false, actionDisabled: false, showAction: true, runtimeConfirmed: true, tasksConfirmed: true, quoteInfoOpen: false },
 );
 const emit = defineEmits<{ (e: "toggle"): void; (e: "tradein"): void; (e: "undo"): void; (e: "quote-info", open: boolean): void }>();
+const slots = useSlots();
 const quoteInfoId = computed(() => `device-inventory-details-${encodeURIComponent(props.device.id)}-quote-info`);
+const app = useApp();
+const isGiftTrial = computed(() => isGiftTrialDevice(props.device));
+const giftStopState = computed(() => isGiftTrial.value ? app.giftTrialStopState(props.device.id) : "idle");
+const giftStopPending = computed(() => isGiftTrial.value && (Boolean(props.device.giftTrialStopPending) || giftStopState.value === "pending"));
+const giftStopBusy = computed(() => giftStopPending.value || giftStopState.value === "submitting");
 const earnedText = computed(() => visibility.mask(props.runtimeConfirmed ? fmtMoney(props.device.cumulativeEarningsUsdt) : "—"));
-const todayText = computed(() => visibility.mask(props.runtimeConfirmed ? `+${fmtMoney(props.device.todayEarnings)}` : "—"));
+const todayText = computed(() => {
+  if (!props.runtimeConfirmed) return visibility.mask("—");
+  if (isGiftTrial.value) {
+    if (props.device.todayEarnings == null || !Number.isFinite(props.device.todayEarnings)) return visibility.mask("—");
+    return visibility.mask((props.device.todayEarnings > 0 ? "+" : "") + fmtMoney(props.device.todayEarnings));
+  }
+  return visibility.mask(`+${fmtMoney(props.device.todayEarnings)}`);
+});
 const { imageSrc, imageError } = useDeviceProductImage(() => props.device);
 const onlineState = computed(() => deviceOnlineState(props.device, Date.now(), props.runtimeConfirmed));
 const statusText = computed(() => {
   if (recovering.value) return computeCopy.value.statuses.RECOVERING;
   if (props.device.activationUnconfirmed) return t.value.earn.runtimeUnknown;
+  if (giftStopPending.value) return "";
   if (onlineState.value === "unknown") return t.value.earn.runtimeUnknown;
   return "";
 });
-// Job progress follows the server task clock, exactly like the home device row.
+const rowTasksConfirmed = computed(() => props.tasksConfirmed && (!isGiftTrial.value || props.device.assignmentKnown !== false));
+// Job progress follows the server task clock, paused while a gift-trial stop awaits confirmation.
 const now = ref(Date.now());
 const monotonicNow = ref(readMonotonicNowMs());
 useVisibleInterval(() => {
-  if (!props.active || !props.device.currentTask) return;
+  if (!props.active || giftStopPending.value || !props.device.currentTask) return;
   now.value = Date.now();
   monotonicNow.value = advanceMonotonicHighWater(monotonicNow.value, readMonotonicNowMs());
 }, 1000);
+// Gift-trial remaining time ticks independently of whether a compute job is running.
+const trialClockNow = ref(readMonotonicNowMs());
+useVisibleInterval(() => {
+  if (!props.active || !isGiftTrial.value) return;
+  trialClockNow.value = advanceMonotonicHighWater(trialClockNow.value, readMonotonicNowMs());
+}, 30_000);
+const EN_SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function formatGiftDeadline(timestamp: number, locale: string, referenceNow?: number | null): string {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return "—";
+  const sameYear = typeof referenceNow === "number" && Number.isFinite(referenceNow)
+    && date.getFullYear() === new Date(referenceNow).getFullYear();
+  if (!sameYear) return formatTrialDeadline(timestamp, locale);
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  const time = formatDisplayTime(timestamp, false);
+  const language = locale.split("-")[0];
+  if (language === "zh") return `${month}月${day}日 ${time}`;
+  if (language === "vi") return `${day}/${month} ${time}`;
+  if (language === "en") return `${EN_SHORT_MONTHS[month - 1]} ${day}, ${time}`;
+  if (language === "kk" || language === "uz") return `${formatDayMonth(month, day, locale)} ${time}`;
+  try {
+    if (typeof Intl !== "undefined" && typeof Intl.DateTimeFormat === "function"
+      && Intl.DateTimeFormat.supportedLocalesOf(locale).length) {
+      const dayMonth = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(date);
+      if (!/\bM\d+\b/.test(dayMonth)) return `${dayMonth}, ${time}`;
+    }
+  } catch { /* Fall back to numeric day/month below. */ }
+  return `${formatDayMonth(month, day, locale)} ${time}`;
+}
+const giftEndsAtParts = computed(() => {
+  const endsAt = props.device.trialEndsAt;
+  const timeText = typeof endsAt === "number" && Number.isFinite(endsAt)
+    ? formatGiftDeadline(endsAt, dateLocale(), props.device.serverNow) : "—";
+  const template = t.value.giftTrial.endsAt;
+  const [before, after] = template.split("{time}");
+  const parts: { text: string; time: boolean }[] = [];
+  if (before) parts.push({ text: before, time: false });
+  parts.push({ text: timeText, time: timeText !== "—" });
+  if (after) parts.push({ text: after, time: false });
+  return parts;
+});
+const giftRemainingText = computed(() => {
+  if (!isGiftTrial.value) return "";
+  const rem = app.giftTrialRemaining(props.device, trialClockNow.value);
+  if (!rem || rem.unit === "due") return "";
+  if (rem.unit === "days") return rem.count === 1 ? t.value.giftTrial.remainingDaysOne : fmt(t.value.giftTrial.remainingDays, { n: rem.count });
+  if (rem.unit === "hours") return rem.count === 1 ? t.value.giftTrial.remainingHoursOne : fmt(t.value.giftTrial.remainingHours, { n: rem.count });
+  return t.value.giftTrial.remainingUnderHour;
+});
+const giftDailyUvtText = computed(() => {
+  const raw = props.device.dailyUvt;
+  if (raw == null || !String(raw).trim()) return "—";
+  const formatted = formatGroupedAmount(raw, "full");
+  return formatted === "-" ? "—" : formatted;
+});
 const liveTaskNow = computed(() => props.device.taskServerNow != null && props.device.taskServerNowReceivedAt != null
   ? projectServerNow(props.device.taskServerNow, props.device.taskServerNowReceivedAt, monotonicNow.value) : now.value);
 const progressPct = computed(() => props.runtimeConfirmed
   ? taskProgressPercent(props.device.currentTask, liveTaskNow.value, props.device.interruptedAt,
     props.device.kind === "phone" ? props.device.phoneValidUntil : null) : null);
-const taskRunning = computed(() => onlineState.value === "online" && deviceTaskRunning(props.device)
+const taskRunning = computed(() => !giftStopPending.value && onlineState.value === "online" && deviceTaskRunning(props.device)
   && (props.device.kind !== "phone" || props.device.phoneValidUntil == null || liveTaskNow.value < props.device.phoneValidUntil));
+const taskPausedForStop = computed(() => giftStopPending.value && props.device.currentTask != null
+  && (props.device.currentTask.status === undefined || props.device.currentTask.status === "RUNNING")
+  && props.device.interruptedAt == null && !recovering.value);
 const actionDisabled = computed(() => props.disabled || props.actionDisabled);
 const actionLabel = computed(() =>
   props.active ? props.deactivateLabel : props.disabled ? props.disabledLabel ?? props.slotsFullLabel : props.activateLabel,
@@ -273,16 +351,27 @@ function ladderView(config: TradeinLadderConfig | undefined, quote: TradeinLadde
   return { rates: config ? rates.map(pct) : ranges, ranges, current, marker, produced, aria };
 }
 function onAction() {
-  if (!props.showAction || actionDisabled.value) return;
+  if (!props.showAction || stopActionDisabled.value) return;
   emit("toggle");
 }
-// 更多: the menu holds trade-in (only when this device has an entry) and deactivation. While a deactivation is pending
-// the deactivate row is disabled with its reason; the button itself is disabled only when nothing else is left in it.
+// 更多: the menu holds trade-in (only when this device has an entry) and deactivation/stop. While a stop or deactivation is
+// pending the stop row is disabled with its reason; the button itself is disabled only when nothing else is left in it.
 const menuOpen = ref(false);
+const hasTradeinMenu = computed(() => !isGiftTrial.value && Boolean(props.tradeinCtaLabel));
+const hasExtraMenu = computed(() => hasTradeinMenu.value || Boolean(props.undoLabel));
+const stopActionDisabled = computed(() => actionDisabled.value || giftStopBusy.value);
 const moreLabel = computed(() => `${t.value.myDevices.inventoryMoreActions} · ${deviceName(t.value, props.device)}`);
-const moreDisabled = computed(() => actionDisabled.value && !props.tradeinCtaLabel && !props.undoLabel);
+const moreDisabled = computed(() => stopActionDisabled.value && !hasExtraMenu.value);
+watch(moreDisabled, (locked) => { if (locked) menuOpen.value = false; });
+const menuStopLabel = computed(() => isGiftTrial.value ? t.value.giftTrial.stop : actionLabel.value);
+const menuStopReason = computed(() => isGiftTrial.value
+  ? (giftStopPending.value ? t.value.giftTrial.stopConfirmingLast : "")
+  : (actionDisabled.value && props.device.pendingDeactivate ? props.pendingChipLabel : ""));
+const menuStopDesc = computed(() => isGiftTrial.value
+  ? (giftStopPending.value ? t.value.giftTrial.stopConfirmingLast : t.value.giftTrial.stopNote)
+  : menuStopReason.value);
 async function chooseMenu(action: "toggle" | "tradein" | "undo") {
-  if ((action === "toggle" && actionDisabled.value) || (action === "undo" && props.undoDisabled)) return;
+  if ((action === "toggle" && stopActionDisabled.value) || (action === "undo" && props.undoDisabled)) return;
   // The sheet closes first and hands focus back to 更多, so the confirm or trade-in sheet that opens next returns it there.
   menuOpen.value = false;
   await nextTick();

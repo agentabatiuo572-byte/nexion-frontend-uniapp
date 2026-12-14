@@ -1,4 +1,4 @@
-import type { PendingDeviceReplacement, SlotReplacementTiming } from "@/api/device-e3-api";
+import type { GiftTrialFleetFields, PendingDeviceReplacement, SlotReplacementTiming } from "@/api/device-e3-api";
 import type { GpuTier, GpuTierId, WithdrawalRiskRoute } from "./config-types";
 import type { EntrySurface } from "@/lib/entry-surface";
 import type { TaskExecutionMetadata } from "@/api/task-assignment-api";
@@ -37,6 +37,8 @@ export const TASK_CATEGORY_LABEL: Record<TaskCategory, string> = {
 };
 
 export interface CurrentTask extends TaskExecutionMetadata {
+  /** Display clock held while the gift trial stop awaits owner confirmation. */
+  giftTrialProgressPausedAt?: number;
   id: string;          // e.g. "IG-A78234"  ({category}-A{counter})
   category: TaskCategory;
   type: string;        // human label, e.g. "Image Gen"
@@ -70,8 +72,11 @@ export interface CompletedTask extends CurrentTask {
   receiptNo?: string | null;
 }
 
-export interface Device {
+export interface Device extends GiftTrialFleetFields {
   id: string;
+  giftTrialStopPending?: boolean;
+  /** Missing assignment row is not a confirmed idle task. */
+  assignmentKnown?: boolean;
   instanceNo?: string;
   /** Exact owned SKU from the canonical fleet; retained separately from its display family. */
   productCode?: string;
