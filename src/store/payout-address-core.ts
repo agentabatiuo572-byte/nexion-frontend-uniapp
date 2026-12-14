@@ -1,8 +1,7 @@
 import type { ChainDepositChannel, Withdrawal } from "./types";
 import { isTronAddressValid } from "@/lib/tron-address";
 
-// 提现地址直管纯逻辑，不依赖 vue/pinia/uni，
-// payout-address store 与 scripts/selfcheck-rebind.mjs 共用同一实现。
+// payout-address store 的提现地址管理逻辑，不依赖 vue/pinia/uni。
 //
 // 用户按网络直接维护提现地址。
 // 每网络至多一个当前提现地址,用户直填自管;更换 = 原子替换 + 24h 提现冻结 + 频控;
@@ -191,8 +190,7 @@ export function formatClock(ms: number, opts?: { hours?: boolean }): string {
 /**
  * 单网络地址状态 → 资格判定的 binding 快照({freezeUntil?, verifiedAt?})。
  * verifiedAt = current.addedAt:大额账龄闸的账龄起点(migrated 保留原验证时刻,账龄延续)。
- * 无地址 → null(资格层跳过绑定相关闸)。这里是唯一的取数加工点,行为由
- * selfcheck-rebind 直接覆盖 —— 外壳(withdrawal-eligibility.ts)仍然只转发。
+ * 无地址 → null(资格层跳过绑定相关闸)。这里是唯一的取数加工点，withdrawal-eligibility.ts 只转发。
  */
 export function eligibilityBindingFor(
   state: NetworkPayoutState | null | undefined,

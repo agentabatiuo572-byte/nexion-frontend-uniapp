@@ -36,8 +36,7 @@ const RUNTIME_WITHDRAW_RULE_DEFAULTS = {
   // 接进远端同步(连带 dailyLimitCount 等同族键),不要只把这里改回非 0。
   //
   // ⚠️ 本值连同上面这段说明在 2026-08-12 的 5d3c92e 里被整段删除、改回 50(免审在生产
-  // 复活)。合并收口按主人拍板还原。守门:selfcheck-config-compat ④(合成有效值 +
-  // 「新用户提 $30 仍走 manual」的行为固定靶)—— 改回非 0 那道门会红。
+  // 复活)。合并时已恢复为 0，新用户首次提现 $30 仍应走人工审核（manual）。
   smallAmountThresholdUsd: 0,
   payoutSlaHours: 24,
   payoutReviewWindowDays: 0,

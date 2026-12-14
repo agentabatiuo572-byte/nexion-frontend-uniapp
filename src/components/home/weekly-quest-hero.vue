@@ -121,8 +121,7 @@ watch(
 );
 
 // 质押 / 兑换不可用时派了对应任务 —— 同一套纪律:只报警,不过滤(#127 / #155)。
-// 独立于上面那条 watch:那条的接线由 selfcheck-quest-genesis-tripwire 的数据流判据看着,
-// 把新判据塞进同一个回调会把它的变异锚点挪走(判据失锚 = 门空转),两件事本就互不相干。
+// 这里还要监听质押和兑换的可用状态，和上面只检查创世任务的 watch 分开。
 const targetAvailability = useQuestTargetAvailability();
 watch(
   [() => wq.snapshot, genesisBlock, targetAvailability],

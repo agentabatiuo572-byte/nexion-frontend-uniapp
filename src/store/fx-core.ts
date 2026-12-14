@@ -1,5 +1,4 @@
-// 汇率牌价纯逻辑(PAY-规格 [FEAT-PAY03] ③)。零依赖(vue/pinia/uni 均不引),
-// fx store 与 scripts/selfcheck-fx.mjs 共用同一实现。
+// fx store 的汇率牌价纯逻辑（PAY-规格 [FEAT-PAY03] ③），不依赖 vue/pinia/uni。
 // 单源 = 后台 [D6] FxQuoteConfig:base/spread 由后台下发,本文件只做派生与展示,
 // 不落任何默认牌价(拉取失败禁回退写死值,失败态语义见 fx.ts syncFailed)。
 

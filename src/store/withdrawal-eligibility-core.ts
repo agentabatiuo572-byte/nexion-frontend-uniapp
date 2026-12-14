@@ -9,8 +9,7 @@ import type { WithdrawalRiskRoute } from "./config-types";
 // 早先用源码结构哨兵(检查代码长什么样)去守它,被独立验收连续攻破四种绕法 ——
 // 其中「把闸的升级动作搬进免审块」这种改法,所有被 pin 的文本一字未动而风控闸真被免掉。
 // 词法检查永远覆盖不了控制流可达性;唯一守得住的是**直接测行为**。
-// 抽成纯函数后,scripts/selfcheck-fastlane.mjs 可以真跑各种组合断言路由结果,
-// 任何绕法只要改变了行为就会被抓到 —— 而不改变行为的"绕法"本就不是漏洞。
+// 纯函数接收不同的免审条件和风险事实，便于直接核对最终路由。
 
 const ROUTE_SEVERITY: Record<WithdrawalRiskRoute, number> = {
   pass: 0,
@@ -415,7 +414,7 @@ export function isFastLane(requestedUsdt: number | undefined, thresholdUsd: numb
  *
  * 🔴 免审只作用于两道**冷启动保守闸**:首提必审 / 新地址 hold。
  * 风控闸(换绑冻结 · 冻结簇 · 标记簇 · 风险分 · 共用地址 · 大额账龄)**恒不受影响**。
- * 这条由 selfcheck-fastlane 的行为断言守:每道风控闸都有「免审为真时仍照常拦」的固定靶。
+ * 即使满足小额免审条件，命中任一风控规则时仍应按该规则处理。
  */
 export function decideWithdrawalRoute(input: WithdrawalRiskInput): WithdrawalRiskDecision {
   const reasons: string[] = [];
