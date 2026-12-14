@@ -185,7 +185,7 @@
                 variant="text"
                 size="small"
                 :label="t.giftCode.loadMore"
-                :busy="giftCodeLoadingMore"
+                :busy="giftCodeLoadingMore || giftCodeReloading"
                 :busy-label="t.ui.loading"
                 @click="onLoadMoreGiftCodeRecords"
               />
@@ -372,7 +372,7 @@ const billsReadFailedWithoutData = computed(() => billsReadFailed.value && displ
 const {
   state: giftCodeSheetState, input: giftCodeInput, rejection: giftCodeRejection, result: giftCodeResult,
   recordsStatus: giftCodeRecordsStatus, records: giftCodeRecords, hasMore: giftCodeHasMore,
-  loadingMore: giftCodeLoadingMore,
+  loadingMore: giftCodeLoadingMore, reloading: giftCodeReloading,
 } = storeToRefs(gift);
 const giftCodeEntryUnconfirmed = computed(() => gift.state === "unconfirmed");
 const giftCodeSheetOpen = ref(false);

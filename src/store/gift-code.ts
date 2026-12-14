@@ -96,6 +96,7 @@ export const useGiftCode = defineStore("giftCode", () => {
   const nextCursor = ref<string | null>(null);
   const hasMore = computed(() => nextCursor.value !== null);
   const loadingMore = ref(false);
+  const reloading = ref(false);
   let firstPage: Promise<void> | null = null;
   let generation = 0;
 
@@ -115,6 +116,7 @@ export const useGiftCode = defineStore("giftCode", () => {
     if (firstPage && !force) return firstPage;
     const request = ++generation;
     loadingMore.value = false;
+    reloading.value = true;
     firstPage = giftCodeApi.claims().then(page => {
       if (request !== generation) return;
       applyRecords(page.items, page.nextCursor, false);
@@ -122,7 +124,9 @@ export const useGiftCode = defineStore("giftCode", () => {
     }).catch(() => {
       if (request === generation) recordsStatus.value = "error";
     }).finally(() => {
-      if (request === generation) firstPage = null;
+      if (request !== generation) return;
+      firstPage = null;
+      reloading.value = false;
     });
     return firstPage;
   }
@@ -149,6 +153,7 @@ export const useGiftCode = defineStore("giftCode", () => {
     close();
     generation++;
     firstPage = null;
+    reloading.value = false;
     records.value = [];
     recordsStatus.value = "loading";
     nextCursor.value = null;
@@ -157,6 +162,6 @@ export const useGiftCode = defineStore("giftCode", () => {
 
   return {
     state, input, rejection, result, checkDeadlines, close, send, bindAccount,
-    records, recordsStatus, hasMore, loadingMore, refreshRecords, loadMore,
+    records, recordsStatus, hasMore, loadingMore, reloading, refreshRecords, loadMore,
   };
 });
