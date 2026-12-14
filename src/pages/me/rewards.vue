@@ -20,6 +20,32 @@
       <SubPageHeader back="/pages/me/me" :title="t.rewards.title" />
 
       <text class="block" :style="heroStyle">{{ t.rewards.heroTitle }}</text>
+
+      <!-- 礼品码入口（普通态 / 上次兑换结果未确认态）；待接线：未确认态由礼品码 store 提供 -->
+      <view
+        class="gift-entry"
+        role="button"
+        tabindex="0"
+        :aria-label="giftCodeEntryAriaLabel"
+        @click="openGiftCodeSheet"
+      >
+        <NxIconTile class="gift-entry__icon" tone="amber" size="m">
+          <NxIcon name="ticket" :size="22" />
+        </NxIconTile>
+        <view class="gift-entry__body">
+          <text class="gift-entry__title">{{ t.giftCode.entryTitle }}</text>
+          <text class="gift-entry__desc" :class="{ 'gift-entry__desc--warn': giftCodeEntryUnconfirmed }">
+            {{ giftCodeEntryUnconfirmed ? t.giftCode.entryUnconfirmed : t.giftCode.entryDesc }}
+          </text>
+        </view>
+        <view class="gift-entry__action" :class="{ 'gift-entry__action--muted': giftCodeEntryUnconfirmed }" aria-hidden="true">
+          <text class="gift-entry__action-label">
+            {{ giftCodeEntryUnconfirmed ? t.giftCode.entryUnconfirmedAction : t.giftCode.redeem }}
+          </text>
+          <NxIcon v-if="giftCodeEntryUnconfirmed" name="chevron-right" :size="16" />
+        </view>
+      </view>
+
       <!-- A refused summary is a result in place with its next step (R4), as the records page: warning icon, the line, 联系客服 ›. -->
       <view v-if="bills.summaryDenied" class="reward-retained reward-retained--result" role="status">
         <svg class="reward-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
@@ -48,25 +74,180 @@
 
       <!-- All-zero guidance — cards stay rendered (stable IA), hint explains where rewards come from. -->
       <text v-if="allZero" class="block" :style="hintStyle">{{ t.rewards.emptyHint }}</text>
+
+      <!-- 礼品码兑换记录区；待接线：列表、读取态、分页与加载更多由礼品码 store 提供 -->
+      <NxSection class="gift-records" :title="t.giftCode.recordsTitle">
+        <view
+          class="gift-records__card"
+          :aria-busy="giftCodeRecordsStatus === 'loading' && giftCodeRecords.length === 0 ? 'true' : undefined"
+        >
+          <!-- 首次读取中：三行双条静止骨架 -->
+          <template v-if="giftCodeRecordsStatus === 'loading' && giftCodeRecords.length === 0">
+            <view v-for="n in 3" :key="n" class="gift-rec-skel" aria-hidden="true">
+              <view class="gift-rec-skel__bar gift-rec-skel__bar--short" />
+              <view class="gift-rec-skel__bar gift-rec-skel__bar--long" />
+            </view>
+          </template>
+
+          <!-- 首次读取失败：单句恢复提示，不放按钮（已有记录时刷新失败保留原行） -->
+          <view v-else-if="giftCodeRecordsStatus === 'error' && giftCodeRecords.length === 0" class="gift-rec-msg gift-rec-msg--warn" role="status">
+            <view class="gift-rec-msg__icon" aria-hidden="true">
+              <NxIcon name="hint-warn" :size="16" />
+            </view>
+            <text class="gift-rec-msg__text">{{ t.giftCode.recordsLoadFailed }}</text>
+          </view>
+
+          <!-- 确认空列表 -->
+          <view v-else-if="giftCodeRecords.length === 0" class="gift-rec-msg">
+            <text class="gift-rec-msg__text">{{ t.giftCode.recordsEmpty }}</text>
+          </view>
+
+          <!-- 兑换记录列表 -->
+          <template v-else>
+            <view v-for="rec in giftCodeRecords" :key="rec.claimId" class="gift-rec">
+              <view class="gift-rec__top">
+                <text class="gift-rec__code"><template v-if="maskedCodeParts(rec.maskedCode).mask"><text class="gift-rec__code-seg">{{ maskedCodeParts(rec.maskedCode).prefix }}</text><text class="gift-rec__code-dots">{{ ` ${maskedCodeParts(rec.maskedCode).mask} ` }}</text><text class="gift-rec__code-seg">{{ maskedCodeParts(rec.maskedCode).suffix }}</text></template><template v-else>{{ maskedCodeParts(rec.maskedCode).prefix }}</template></text>
+                <text class="gift-rec__time">{{ formatGiftRecordTime(rec.claimedAt) }}</text>
+              </view>
+
+              <view v-if="hasNonDeviceRewards(rec)" class="gift-rec__items">
+                <view v-if="rec.rewards.usdt" class="gift-rec__item">
+                  <view class="gift-rec__coin"><UsdtCoin /></view>
+                  <view class="gift-rec__pair">
+                    <text class="gift-rec__val">{{ formatGiftRecordAmount(rec.rewards.usdt.amount) }}</text>
+                    <text class="gift-rec__unit">USDT</text>
+                  </view>
+                </view>
+                <view v-if="rec.rewards.uvt" class="gift-rec__item">
+                  <view class="gift-rec__coin"><UvtCoin /></view>
+                  <view class="gift-rec__pair">
+                    <text class="gift-rec__val">{{ formatGiftRecordAmount(rec.rewards.uvt.amount) }}</text>
+                    <text class="gift-rec__unit">UVT</text>
+                  </view>
+                </view>
+                <view v-if="rec.rewards.spinTickets" class="gift-rec__item">
+                  <view class="gift-rec__coin"><NxObjectIcon kind="spin-wheel" /></view>
+                  <view class="gift-rec__pair">
+                    <text v-if="spinTicketParts(rec.rewards.spinTickets.count).before" class="gift-rec__unit">{{ spinTicketParts(rec.rewards.spinTickets.count).before }}</text>
+                    <text class="gift-rec__val">{{ spinTicketParts(rec.rewards.spinTickets.count).count }}</text>
+                    <text v-if="spinTicketParts(rec.rewards.spinTickets.count).after" class="gift-rec__unit">{{ spinTicketParts(rec.rewards.spinTickets.count).after }}</text>
+                  </view>
+                </view>
+              </view>
+
+              <view v-if="rec.rewards.spinTickets && rec.rewards.spinTickets.usableNow === false" class="gift-rec__note">
+                <view class="gift-rec__note-icon" aria-hidden="true">
+                  <NxIcon name="clock" :size="14" />
+                </view>
+                <text class="gift-rec__note-text">{{ t.giftCode.spinsLater }}</text>
+              </view>
+
+              <view
+                v-if="rec.rewards.device && hasDeviceDetailTarget(rec.rewards.device)"
+                class="gift-rec__dev gift-rec__dev--interactive"
+                role="button"
+                tabindex="0"
+                :aria-label="giftTrialDeviceAriaLabel(rec.rewards.device)"
+                @click="openGiftTrialDevice(rec.rewards.device)"
+              >
+                <NxDeviceIdentityRow
+                  :name="giftTrialDeviceName(rec.rewards.device)"
+                  :image="giftTrialDeviceImage(rec.rewards.device)"
+                  art-size="sm"
+                  surface="inset"
+                  compact
+                  :muted="rec.rewards.device.state === 'ENDED'"
+                  :meta="giftTrialDeviceMeta(rec.rewards.device)"
+                >
+                  <template #trailing>
+                    <view class="gift-rec__dev-chev" aria-hidden="true">
+                      <NxIcon name="chevron-right" :size="16" />
+                    </view>
+                  </template>
+                </NxDeviceIdentityRow>
+              </view>
+              <view v-else-if="rec.rewards.device" class="gift-rec__dev">
+                <NxDeviceIdentityRow
+                  :name="giftTrialDeviceName(rec.rewards.device)"
+                  :image="giftTrialDeviceImage(rec.rewards.device)"
+                  art-size="sm"
+                  surface="inset"
+                  compact
+                  :muted="rec.rewards.device.state === 'ENDED'"
+                  :meta="giftTrialDeviceMeta(rec.rewards.device)"
+                />
+              </view>
+            </view>
+
+            <!-- 末页（!giftCodeHasMore）自动收起 -->
+            <view v-if="giftCodeHasMore" class="gift-rec__more">
+              <NxButton
+                variant="text"
+                size="small"
+                :label="t.giftCode.loadMore"
+                :busy="giftCodeLoadingMore"
+                :busy-label="t.ui.loading"
+                @click="onLoadMoreGiftCodeRecords"
+              />
+            </view>
+          </template>
+        </view>
+      </NxSection>
     </view>
+    <GiftCodeSheet
+      :open="giftCodeSheetOpen"
+      :state="giftCodeSheetState"
+      :code="giftCodeInput"
+      :rejection="giftCodeRejection"
+      :result="giftCodeResult"
+      :input-focus="giftCodeInputFocus"
+      @update:code="onGiftCodeInput"
+      @close="closeGiftCodeSheet"
+      @paste="onGiftCodePaste"
+      @clear="onGiftCodeClear"
+      @submit="onGiftCodeSubmit"
+      @retry="onGiftCodeRetry"
+      @done="onGiftCodeDone"
+      @contact-support="openSupport"
+      @manage-devices="openGiftCodeDevices"
+      @cancel-slot-full="cancelGiftCodeSlotFull"
+      @open-device="openGiftTrialDevice"
+    />
   </AppChassis>
 </template>
 
 <script setup lang="ts">
-import { formatAmount } from "@/lib/amount-display";
+import { formatAmount, formatGroupedAmount } from "@/lib/amount-display";
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch, type CSSProperties } from "vue";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
+import GiftCodeSheet from "@/components/gift-code/gift-code-sheet.vue";
+import {
+  normalizeGiftCode,
+  type GiftCodeClaimResult,
+  type GiftCodeRejection,
+  type GiftCodeSheetState,
+} from "@/components/gift-code/types";
 import NxObjectIcon from "@/components/ui/nx-object-icon.vue";
 import NxButton from "@/components/ui/nx-button.vue";
+import NxIcon from "@/components/ui/nx-icon.vue";
+import NxIconTile from "@/components/ui/nx-icon-tile.vue";
+import NxSection from "@/components/ui/nx-section.vue";
+import NxDeviceIdentityRow from "@/components/ui/nx-device-identity-row.vue";
+import UsdtCoin from "@/components/ui/usdt-coin.vue";
+import UvtCoin from "@/components/ui/uvt-coin.vue";
 import { useT } from "@/i18n/use-t";
-import { fmt } from "@/i18n/format";
+import { dateLocale, fmt } from "@/i18n/format";
+import { useLocaleStore } from "@/store/locale";
 import { useVoucher } from "@/store/voucher";
 import { useBills, isRewardBill } from "@/store/bills";
 import { useRewardsSeen } from "@/store/rewards-seen";
 import { useApp } from "@/store/app";
+import { toast } from "@/store/ui";
 import { navTo } from "@/lib/route";
+import { getProductMedia } from "@/lib/product-media";
+import { displayTimestamp, formatDayMonth, formatDisplayDate, formatDisplayTime } from "@/lib/display-date";
 import { apiRuntimeConfig, fundsServerEnabled, remoteApiEnabled } from "@/api/runtime";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useBoundAccountRead } from "@/composables/use-bound-account-read";
@@ -78,6 +259,7 @@ import { protectedReadReady } from "@/lib/protected-read-ready";
 import type { RewardsCat } from "./course-reward-link";
 
 const t = useT();
+const locale = useLocaleStore();
 const voucher = useVoucher();
 const bills = useBills();
 const rewardsSeen = useRewardsSeen();
@@ -172,7 +354,240 @@ watch([
 }, { flush: "sync" });
 const voucherReadFailedWithoutData = computed(() => voucherReadFailed.value && availableCount.value === null);
 const billsReadFailedWithoutData = computed(() => billsReadFailed.value && displayUsdtTotal.value === null);
-defineExpose({ voucherReadFailedWithoutData, billsReadFailedWithoutData });
+
+// ── 礼品码入口与兑换记录视图模型（待接线：由礼品码 store / composable 替换占位态） ──
+type GiftCodeRecordsStatus = "loading" | "ready" | "error";
+
+interface GiftCodeRecordDevice {
+  deviceId?: string | number | null;
+  productNo?: string | null;
+  productCode?: string | null;
+  productName?: string | null;
+  trialDays?: number | null;
+  endsAt?: string | number | null;
+  state?: "ACTIVE" | "ENDED" | string | null;
+}
+
+interface GiftCodeRecordItem {
+  claimId: string;
+  claimedAt?: string | number | null;
+  maskedCode?: string | null;
+  rewards: {
+    usdt?: { amount?: string | null } | null;
+    uvt?: { amount?: string | null } | null;
+    spinTickets?: { count?: number | null; usableNow?: boolean | null } | null;
+    device?: GiftCodeRecordDevice | null;
+  };
+}
+
+// 待接线：24 小时内存在未确认兑换结果时为 true，点击入口回同一笔未确认弹层。
+const giftCodeEntryUnconfirmed = ref(false);
+// 待接线：GET /api/gift-codes/claims 首次读取态（loading / ready / error）；已有记录时刷新失败保持原列表。
+const giftCodeRecordsStatus = ref<GiftCodeRecordsStatus>("ready");
+// 待接线：GET /api/gift-codes/claims 返回的 items（按 claimedAt 倒序）。
+const giftCodeRecords = ref<GiftCodeRecordItem[]>([]);
+// 待接线：GET /api/gift-codes/claims 返回的 nextCursor !== null。
+const giftCodeHasMore = ref(false);
+// 待接线：点击「查看更多」请求中为 true。
+const giftCodeLoadingMore = ref(false);
+// 待接线：控制礼品码兑换弹层开关与状态（由礼品码 store / composable 驱动）。
+const giftCodeSheetOpen = ref(false);
+const giftCodeSheetState = ref<GiftCodeSheetState>("form");
+const giftCodeInput = ref("");
+const giftCodeRejection = ref<GiftCodeRejection | null>(null);
+const giftCodeResult = ref<GiftCodeClaimResult | null>(null);
+// 待接线：App 原生端打开弹层时通过 input 的 focus 属性弹出键盘。
+const giftCodeInputFocus = ref(false);
+
+const giftCodeEntryAriaLabel = computed(() =>
+  giftCodeEntryUnconfirmed.value
+    ? fmt(t.value.giftCode.entryUnconfirmedAria, {
+        title: t.value.giftCode.entryTitle,
+        status: t.value.giftCode.entryUnconfirmed,
+        action: t.value.giftCode.entryUnconfirmedAction,
+      })
+    : t.value.giftCode.entryTitle,
+);
+
+// 待接线：打开兑换弹层（未确认态回到同一次兑换的未确认视图；普通态重开清除本次账号不可兑禁用）。
+function openGiftCodeSheet() {
+  giftCodeSheetOpen.value = true;
+}
+
+// 待接线：提交中由接线项经 beforeClose 拦截关闭；关闭后按状态复位或保留未确认笔。
+function closeGiftCodeSheet() {
+  giftCodeSheetOpen.value = false;
+}
+
+// 待接线：输入变更时由接线项按需清除字段级拒绝提示。
+function onGiftCodeInput(value: string) {
+  giftCodeInput.value = normalizeGiftCode(value);
+}
+
+// 待接线：读取剪贴板并规范化写入输入框。
+function onGiftCodePaste() {
+  uni.getClipboardData({
+    success: (result) => {
+      const text = normalizeGiftCode(String(result.data ?? ""));
+      if (text) giftCodeInput.value = text;
+    },
+    fail: () => {},
+  });
+}
+
+// 待接线：清除输入并由接线项同步复位字段级提示。
+function onGiftCodeClear() {
+  giftCodeInput.value = "";
+}
+
+// 待接线：发起 POST /api/gift-codes/claim（携带新 Idempotency-Key 与规范化 code）。
+function onGiftCodeSubmit(_normalizedCode: string) {}
+
+// 待接线：未确认态由用户手动点「重试」，沿用原 Idempotency-Key 与原规范化 code 重发。
+function onGiftCodeRetry() {}
+
+// 待接线：结果页点「完成」关闭弹层并触发记录、汇总与资产刷新。
+function onGiftCodeDone() {
+  giftCodeSheetOpen.value = false;
+}
+
+// 待接线：满槽确认框点「管理设备」，退层后跳设备页并在返回时还原原输入。
+function openGiftCodeDevices() {
+  giftCodeSheetOpen.value = false;
+  void navTo("/pages/me/devices");
+}
+
+// 待接线：满槽确认框点「取消」或系统返回，回到保留原输入的兑换弹层。
+function cancelGiftCodeSlotFull() {
+  giftCodeSheetState.value = "form";
+}
+
+// 待接线：触发下一页 GET /api/gift-codes/claims?cursor=...；失败时保留已有记录和按钮，调用 notifyGiftCodeLoadMoreFailed。
+function onLoadMoreGiftCodeRecords() {
+  if (giftCodeLoadingMore.value || !giftCodeHasMore.value) return;
+}
+
+function notifyGiftCodeLoadMoreFailed() {
+  toast.warn(t.value.ui.loadMoreFailed);
+}
+
+function hasNonDeviceRewards(rec: GiftCodeRecordItem): boolean {
+  return Boolean(rec.rewards.usdt || rec.rewards.uvt || rec.rewards.spinTickets);
+}
+
+function maskedCodeParts(raw: string | null | undefined): { prefix: string; mask: string; suffix: string } {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!value) return { prefix: "—", mask: "", suffix: "" };
+  const match = /^([A-Za-z0-9]{4})\s*([·•*.…-]+)\s*([A-Za-z0-9]{4})$/.exec(value);
+  if (!match) return { prefix: value, mask: "", suffix: "" };
+  return { prefix: match[1], mask: "····", suffix: match[3] };
+}
+
+function formatGiftRecordAmount(value: string | number | null | undefined): string {
+  const formatted = formatGroupedAmount(value, "full");
+  return formatted === "-" ? "—" : formatted;
+}
+
+function spinTicketParts(rawCount: number | null | undefined): { before: string; count: string; after: string } {
+  const missing = rawCount == null || !Number.isFinite(rawCount);
+  if (!missing && rawCount === 1) {
+    const match = /^([\s\S]*?)1([\s\S]*)$/.exec(t.value.giftCode.spinsOne);
+    if (match) return { before: match[1].trim(), count: "1", after: match[2].trim() };
+    return { before: "", count: "1", after: "" };
+  }
+  const countText = missing ? "—" : formatGroupedAmount(rawCount, "full");
+  const template = t.value.giftCode.spins;
+  const idx = template.indexOf("{n}");
+  if (idx === -1) return { before: "", count: countText, after: template.trim() };
+  return {
+    before: template.slice(0, idx).trim(),
+    count: countText,
+    after: template.slice(idx + 3).trim(),
+  };
+}
+
+function formatGiftRecordTime(value: string | number | null | undefined): string {
+  const timestamp = displayTimestamp(value);
+  if (timestamp === null) return "—";
+  const time = formatDisplayTime(timestamp);
+  if (time === "—") return "—";
+  const date = new Date(timestamp);
+  const lang = locale.code;
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  if (!sameYear) return `${formatDisplayDate(timestamp, lang)} ${time}`;
+  const dotted = lang === "ru" || lang === "kk" || lang === "uz";
+  try {
+    const tag = dateLocale();
+    if (typeof Intl !== "undefined" && typeof Intl.DateTimeFormat === "function") {
+      const formatted = new Intl.DateTimeFormat(tag, { month: "short", day: "numeric" }).format(date);
+      if (formatted && !/\bM\d+\b/.test(formatted)) {
+        const compact = formatted.replace(/\s+/g, "\u00A0");
+        return dotted ? `${compact}, ${time}` : `${compact} ${time}`;
+      }
+    }
+  } catch { /* Fallback to numeric day-month below when native Intl is incomplete. */ }
+  const fallback = formatDayMonth(month, day, lang);
+  return dotted ? `${fallback}, ${time}` : `${fallback} ${time}`;
+}
+
+function hasDeviceDetailTarget(device: GiftCodeRecordDevice): boolean {
+  const id = device.deviceId;
+  return id != null && String(id).trim().length > 0;
+}
+
+function giftTrialDeviceName(device: GiftCodeRecordDevice): string {
+  const name = typeof device.productName === "string" ? device.productName.trim() : "";
+  return name || "—";
+}
+
+function giftTrialDeviceImage(device: GiftCodeRecordDevice): string | null {
+  return getProductMedia(device.productNo ?? device.productCode)?.src ?? null;
+}
+
+function giftTrialDeviceMeta(device: GiftCodeRecordDevice): string[] {
+  const parts: string[] = [];
+  if (typeof device.trialDays === "number" && Number.isFinite(device.trialDays)) {
+    parts.push(fmt(t.value.giftCode.trialDays, { n: device.trialDays }));
+  }
+  if (device.state === "ACTIVE") {
+    const ends = formatGiftRecordTime(device.endsAt);
+    parts.push(ends === "—" ? "—" : fmt(t.value.giftCode.endsAt, { time: ends }));
+  } else if (device.state === "ENDED") {
+    parts.push(t.value.giftTrial.endedTitle);
+  } else {
+    parts.push("—");
+  }
+  return parts;
+}
+
+function giftTrialDeviceAriaLabel(device: GiftCodeRecordDevice): string {
+  return [giftTrialDeviceName(device), ...giftTrialDeviceMeta(device)].filter(Boolean).join(", ");
+}
+
+// 待接线：跳转到本人礼品码试用设备详情（依赖设备详情页本人读取与结束态接线）。
+function openGiftTrialDevice(device: GiftCodeRecordDevice) {
+  if (!hasDeviceDetailTarget(device)) return;
+  void navTo(`/pages/earn/device-detail?id=${encodeURIComponent(String(device.deviceId).trim())}`);
+}
+
+defineExpose({
+  voucherReadFailedWithoutData,
+  billsReadFailedWithoutData,
+  giftCodeEntryUnconfirmed,
+  giftCodeRecordsStatus,
+  giftCodeRecords,
+  giftCodeHasMore,
+  giftCodeLoadingMore,
+  giftCodeSheetOpen,
+  giftCodeSheetState,
+  giftCodeInput,
+  giftCodeRejection,
+  giftCodeResult,
+  giftCodeInputFocus,
+  notifyGiftCodeLoadMoreFailed,
+});
 
 const allZero = computed(
   () => summaryReady.value && voucherReady.value && availableCount.value === 0 && expiredCount.value === 0 && displayUsdtTotal.value === 0 && displayNexTotal.value === 0,
@@ -331,7 +746,7 @@ const hintStyle: CSSProperties = {
 
 <style scoped>
 /* Retained line (03 §3.4; design rules: incomplete-read notices in the warning colour with an icon), as the records page: 辅助说明 role. */
-.reward-retained { display: flex; align-items: flex-start; gap: 8px; margin: calc(-1 * var(--v5-space-3)) var(--v5-space-5) var(--v5-space-4); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.reward-retained { display: flex; align-items: flex-start; gap: 8px; margin: 0 var(--v5-space-5) var(--v5-space-3); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .reward-retained__icon { flex: none; margin-top: 2px; }
 /* The refused result keeps the icon, puts the line in main ink and 联系客服 › at the right (03 §3.1 文字链接). */
 .reward-retained--result { align-items: center; min-height: 44px; }
@@ -382,5 +797,243 @@ const hintStyle: CSSProperties = {
 .reward-tile--promotion .reward-tile__desc { margin-top:1px; }
 .reward-tile--promotion .reward-arrow { margin-right:-8px; }
 .reward-voucher-unit { font-weight:400; }
+
+/* Gift-code entry card (solid resident-entry card, 03 §3.1 P-67 text action, claim.html .gce) */
+.gift-entry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: var(--v5-space-2);
+  column-gap: var(--v5-space-3);
+  margin: 0 var(--v5-space-4) var(--v5-space-3);
+  min-height: 64px;
+  padding: calc(var(--v5-space-3) + var(--v5-space-1) / 2) var(--v5-space-4);
+  box-sizing: border-box;
+  border-radius: var(--ui-radius-surface);
+  background: var(--v5-surface);
+  box-shadow: var(--v5-glass-shadow);
+  color: var(--v5-ink);
+  cursor: pointer;
+  animation: reward-enter 480ms cubic-bezier(.16, 1, .3, 1) both;
+}
+.gift-entry:focus-visible {
+  outline: 2px solid var(--v5-brand);
+  outline-offset: 3px;
+}
+.gift-entry__icon {
+  flex: none;
+}
+.gift-entry__body {
+  flex: 1 1 168px;
+  min-width: 0;
+}
+.gift-entry__title {
+  display: block;
+  font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5);
+  color: var(--v5-ink);
+  overflow-wrap: break-word;
+}
+.gift-entry__desc {
+  display: block;
+  margin-top: calc(var(--v5-space-1) / 2);
+  font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5);
+  color: var(--v5-ink-3);
+  overflow-wrap: break-word;
+}
+.gift-entry__desc--warn {
+  color: var(--v5-warning-ink);
+}
+.gift-entry__action {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--v5-space-1) / 2);
+  font: var(--ui-type-button-weight) var(--ui-type-button)/var(--ui-type-button-lh) var(--font-v5);
+  color: var(--v5-brand);
+  white-space: nowrap;
+}
+.gift-entry__action-label {
+  white-space: nowrap;
+}
+.gift-entry__action--muted {
+  color: var(--v5-ink-3);
+}
+
+/* Gift-code redemption records section (claim.html .sec / .rc / .rec) */
+.gift-records {
+  margin: var(--ui-space-section-gap) var(--v5-space-4) 0;
+  padding-bottom: var(--v5-space-2);
+}
+.gift-records :deep(.nx-section__heading) {
+  min-height: 0;
+  margin: 0 var(--v5-space-1) var(--v5-space-3);
+  padding: 0;
+}
+.gift-records__card {
+  padding: 0 var(--v5-space-4);
+  border-radius: var(--ui-radius-surface);
+  background: var(--v5-surface);
+  box-shadow: var(--v5-glass-shadow);
+}
+.gift-rec-skel {
+  padding: var(--v5-space-4) 0;
+  border-top: 1px solid var(--v5-border);
+}
+.gift-rec-skel:first-child {
+  border-top: 0;
+}
+.gift-rec-skel__bar {
+  height: 12px;
+  border-radius: calc(var(--v5-radius-s) / 2);
+  background: color-mix(in srgb, var(--v5-ink) 6%, transparent);
+}
+.gift-rec-skel__bar--short {
+  width: 46%;
+}
+.gift-rec-skel__bar--long {
+  width: 72%;
+  margin-top: var(--v5-space-3);
+}
+.gift-rec-msg {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--v5-space-2);
+  padding: calc(var(--v5-space-6) + var(--v5-space-1)) var(--v5-space-1);
+  color: var(--v5-ink-3);
+  font: var(--ui-type-empty-note-weight) var(--ui-type-empty-note)/var(--ui-type-empty-note-lh) var(--font-v5);
+  text-align: left;
+}
+.gift-rec-msg--warn {
+  color: var(--v5-warning-ink);
+  font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5);
+}
+.gift-rec-msg__icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: var(--ui-type-description-lh);
+}
+.gift-rec-msg__text {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.gift-rec {
+  padding: calc(var(--v5-space-3) + var(--v5-space-1) / 2) 0;
+  border-top: 1px solid var(--v5-border);
+}
+.gift-rec:first-child {
+  border-top: 0;
+}
+.gift-rec__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--v5-space-3);
+}
+.gift-rec__code {
+  min-width: 0;
+  color: var(--v5-ink);
+  font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric);
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+.gift-rec__code-seg {
+  white-space: nowrap;
+}
+.gift-rec__code-dots {
+  color: var(--v5-ink-3);
+  letter-spacing: .08em;
+  white-space: nowrap;
+}
+.gift-rec__time {
+  flex: none;
+  color: var(--v5-ink-3);
+  font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.gift-rec__items {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: calc(var(--v5-space-1) + var(--v5-space-1) / 2);
+  column-gap: var(--v5-space-4);
+  margin-top: var(--v5-space-2);
+}
+.gift-rec__item {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--v5-space-1) + var(--v5-space-1) / 2);
+  white-space: nowrap;
+}
+.gift-rec__coin {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.gift-rec__pair {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--v5-space-1);
+  white-space: nowrap;
+}
+.gift-rec__val {
+  color: var(--v5-ink);
+  font: var(--ui-type-message-title-weight) var(--ui-type-message-title)/var(--ui-type-message-title-lh) var(--font-v5);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.gift-rec__unit {
+  color: var(--v5-ink-3);
+  font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-chip-lh) var(--font-v5);
+  white-space: nowrap;
+}
+.gift-rec__note {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(var(--v5-space-1) + var(--v5-space-1) / 2);
+  margin-top: calc(var(--v5-space-1) + var(--v5-space-1) / 2);
+  color: var(--v5-ink-3);
+  font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);
+}
+.gift-rec__note-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: var(--ui-type-meta-lh);
+}
+.gift-rec__note-text {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.gift-rec__dev {
+  margin-top: var(--ui-space-row-y);
+  border-radius: var(--v5-radius-s);
+}
+.gift-rec__dev--interactive {
+  cursor: pointer;
+}
+.gift-rec__dev--interactive:focus-visible {
+  outline: 2px solid var(--v5-brand);
+  outline-offset: 2px;
+}
+.gift-rec__dev-chev {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: var(--v5-ink-3);
+}
+.gift-rec__more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  border-top: 1px solid var(--v5-border);
+}
+@media (prefers-reduced-motion: reduce) {
+  .gift-entry { animation: none; }
+}
 
 </style>
