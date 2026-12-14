@@ -1,6 +1,6 @@
 <template>
   <NativeSvg class="nx-icon" :width="dimension" :height="dimension" viewBox="0 0 24 24" :fill="shape.fill ? 'currentColor' : 'none'" :stroke="shape.fill ? 'none' : 'currentColor'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-    <path v-for="d in shape.d" :key="d" :d="d" />
+    <path v-for="d in shape.d" :key="d" :d="d" :fill-rule="shape.fillRule" />
   </NativeSvg>
 </template>
 <script setup lang="ts">
@@ -50,9 +50,18 @@ const ICONS = {
   "rank-salary": { d: ["M6.5 5h11a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-11a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z", "M3.5 10h17M8 3v4M16 3v4", "M14 15a2 2 0 1 1-4 0 2 2 0 0 1 4 0z"] },
   "rank-letter": { d: ["M5.5 5.5h13A2.5 2.5 0 0 1 21 8v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16V8a2.5 2.5 0 0 1 2.5-2.5z", "m4 7 8 6 8-6"] },
   "rank-review": { d: ["M12 3 5 6v5.5c0 4.2 2.9 7.8 7 9.5 4.1-1.7 7-5.3 7-9.5V6z", "m8.8 12.2 2.3 2.3 4.3-4.6"] },
-} as const satisfies Record<string, { d: readonly string[]; fill?: boolean }>;
+  // Gift-code and device-action glyphs: same 24x24 grid and stroke-width 2 (clear is a solid disc with an evenodd cross cutout).
+  ticket: { d: ["M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z", "M13 5v2", "M13 11v2", "M13 17v2"] },
+  clipboard: { d: ["M9 3h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z", "M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"] },
+  clear: { d: ["M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20zM9.71 8.29 12 10.59l2.29-2.3a1 1 0 1 1 1.42 1.42L13.41 12l2.3 2.29a1 1 0 1 1-1.42 1.42L12 13.41l-2.29 2.3a1 1 0 1 1-1.42-1.42L10.59 12l-2.3-2.29a1 1 0 1 1 1.42-1.42z"], fill: true, fillRule: "evenodd" },
+  lock: { d: ["M6 11h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z", "M8 11V7a4 4 0 0 1 8 0v4"] },
+  device: { d: ["M5.5 5h13A2.5 2.5 0 0 1 21 7.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 14.5v-7A2.5 2.5 0 0 1 5.5 5z", "M8 21h8", "M12 17v4"] },
+  "device-alert": { d: ["M5.5 5h13A2.5 2.5 0 0 1 21 7.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 14.5v-7A2.5 2.5 0 0 1 5.5 5z", "M8 21h8", "M12 17v4", "M12 8.5v3.5", "M12 14.6h.01"] },
+  power: { d: ["M12 2v10", "M6.3 5.3a9 9 0 1 0 11.4 0"] },
+  "alert-triangle": { d: ["M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z", "M12 9v4", "M12 17h.01"] },
+} as const satisfies Record<string, { d: readonly string[]; fill?: boolean; fillRule?: "evenodd" | "nonzero" }>;
 export type NxIconName = keyof typeof ICONS;
 const props = defineProps<{ name: NxIconName; size?: number }>();
-const shape = computed<{ d: readonly string[]; fill?: boolean }>(() => ICONS[props.name]);
+const shape = computed<{ d: readonly string[]; fill?: boolean; fillRule?: "evenodd" | "nonzero" }>(() => ICONS[props.name]);
 const dimension = computed(() => props.size ? String(props.size) : "1em");
 </script>

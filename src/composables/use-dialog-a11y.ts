@@ -5,7 +5,8 @@ import { useModalRegistration } from "./use-visible-modal";
 import { getCurrentInstance } from "vue";
 import { onBackPress, onShow as onPageShow, onHide as onPageHide } from "@dcloudio/uni-app";
 
-type Dialog = { close?: () => void; priority: number };
+export type DialogCloseReason = "escape" | "back";
+type Dialog = { close?: (reason?: DialogCloseReason) => void; priority: number };
 type DialogPage = { stack: Dialog[]; visible: boolean; backRegistered: boolean };
 const dialogPages = new WeakMap<object, DialogPage>();
 // Back presses a dialog answered. Uni runs every onBackPress handler of the page on one press, so a page's own handler
@@ -18,7 +19,7 @@ const countModuleHandler = (owner: object) => moduleHandlers.set(owner, (moduleH
 type HeaderMirror = { action: (() => (() => void) | null) | null };
 const headerMirrors = new WeakMap<object, HeaderMirror>();
 
-export function registerNativeDialog(open: Ref<boolean>, close: (() => void) | undefined, nativeBack: boolean, priority: number) {
+export function registerNativeDialog(open: Ref<boolean>, close: ((reason?: DialogCloseReason) => void) | undefined, nativeBack: boolean, priority: number) {
   // Uni invokes page hooks on the page root, not on a nested sheet component.
   const owner = getCurrentInstance()?.root;
   if (!owner) return;
@@ -61,7 +62,7 @@ export function registerNativeDialog(open: Ref<boolean>, close: (() => void) | u
       if (!top) return false;
       backTaken.add(event);
       // A retry-only overlay has no cancel action; never close a lower dialog.
-      top.close?.();
+      top.close?.("back");
       return true;
     }, owner);
   }
@@ -204,7 +205,7 @@ function scheduleRestore(order: number, run: () => void, drop: () => void): void
 // and Tab, is the only part of the page a screen reader can reach (everything beside its ancestor path is inert), and
 // takes focus when it opens; closing it hands focus back inside the layer below (03 §3.5). A layer whose root is not on
 // screen (a dialog left open in a hidden tab) never counts as the top.
-type Layer = { order: number; root: () => HTMLElement | null | undefined; close?: () => void; initialFocus?: () => Element | null | undefined };
+type Layer = { order: number; root: () => HTMLElement | null | undefined; close?: (reason?: DialogCloseReason) => void; initialFocus?: () => Element | null | undefined };
 const openLayers: Layer[] = [];
 
 export function hasOpenDialog(): boolean {
@@ -444,7 +445,7 @@ export function installBrowserBackGuard(): void {
     const top = popped[popped.length - 1];
     // uni.navigateBack, or a step off an entry whose layer is gone: keep going back to the real page step.
     if (!top || appBack) { history.back(); return; }
-    top.layer.close?.();
+    top.layer.close?.("back");
     // The layer's guard kept it open (or it has no close at all): its entry goes back so history matches the screen.
     setTimeout(() => { if (openLayers.includes(top.layer)) pushLayerEntry(top.layer); }, 0);
   });
@@ -612,7 +613,7 @@ function inView(el: Element): boolean {
   let top = Math.max(r.top, 0), bottom = Math.min(r.bottom, window.innerHeight);
   let left = Math.max(r.left, 0), right = Math.min(r.right, window.innerWidth);
   let fixed = getComputedStyle(el).position === "fixed";
-  for (let box = el.parentElement; box && !fixed && top < bottom && left < right; box = box.parentElement) {
+  for (let box = el.parentElement; box && box !== document.body && box !== document.documentElement && !fixed && top < bottom && left < right; box = box.parentElement) {
     const style = getComputedStyle(box);
     fixed = style.position === "fixed";
     if (style.overflowX === "visible" && style.overflowY === "visible") continue;
@@ -725,7 +726,7 @@ export function landFocusOnPage(ready: () => boolean = () => true): void {
 export function useDialogA11y(
   open: Ref<boolean>,
   root: string | (() => HTMLElement | null | undefined),
-  close?: () => void,
+  close?: (reason?: DialogCloseReason) => void,
   nativeBack = true,
   nativePriority = 0,
   // What takes focus first when the layer opens, before its first control: a decision whose primary is destructive
@@ -776,7 +777,7 @@ export function useDialogA11y(
       if (!close) return;   // 没有取消语义的弹层:别吃掉 Esc,更别假装关掉了
       ev.preventDefault();
       ev.stopPropagation();
-      close();
+      close("escape");
       return;
     }
     if (ev.key !== "Tab") return;
@@ -879,7 +880,13 @@ export function useDialogA11y(
         if (top && top.layer.order > openedAt) break; // a newer layer already took over
         syncInert();
         const el = rootEl();
-        if (el && (firstFocusable(el) || frame === 5)) { focusInside(el, initialFocus); break; }
+        if (el) {
+          const preferred = initialFocus ? initialFocus() : undefined;
+          const ready = preferred !== undefined
+            ? (preferred !== null && el.contains(preferred) && canTake(preferred)) || (frame >= 2 && !!firstFocusable(el))
+            : !!firstFocusable(el);
+          if (ready || frame === 5) { focusInside(el, preferred ? () => preferred : initialFocus); break; }
+        }
         await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
       }
       return;

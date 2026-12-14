@@ -6,6 +6,7 @@
   medal: a coin-built disc in the badge hue with ribbon tails; the glyph goes in the slot.
   wallet: a leather wallet with a teal card tucked in and a gold clasp; dark leather in the dark
   theme, warm tan in the light theme (the 我的钱包 title).
+  spin-wheel: coral-and-amber prize wheel with dark hub and top pointer (gift-code spin rewards).
   muted: grey and faded, the same as a muted coin. The parent sets the size.
   Decorative: hidden from screen readers, the label next to it carries the meaning.
 -->
@@ -19,8 +20,12 @@
           <linearGradient :id="ids.c" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#8EE3CF" /><stop offset="1" stop-color="#2FA58E" /></linearGradient>
           <linearGradient :id="ids.d" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="o3-hi" /><stop offset="1" class="o3-lo" /></linearGradient>
         </template>
+        <radialGradient v-if="kind === 'spin-wheel'" :id="ids.e" cx="35%" cy="30%" r="72%">
+          <stop offset="0%" class="o-wh-hi" />
+          <stop offset="100%" class="o-wh-lo" />
+        </radialGradient>
       </defs>
-      <ellipse cx="32" cy="58" :rx="kind === 'wallet' ? 21 : 20" ry="3.2" class="o-floor" />
+      <ellipse v-if="kind !== 'spin-wheel'" cx="32" cy="58" :rx="kind === 'wallet' ? 21 : 20" ry="3.2" class="o-floor" />
       <template v-if="kind === 'gift'">
         <rect x="12" y="27" width="40" height="28" rx="5" :fill="url(ids.a)" />
         <rect x="9" y="19" width="46" height="11" rx="4" :fill="url(ids.a)" class="o-lid" />
@@ -50,6 +55,15 @@
         <circle cx="46" cy="37.5" r="3.4" :fill="url(ids.d)" />
         <path d="M10 24c10-3 30-3 44 1v-1c0-2.2-1.8-4-4-4H15c-2.8 0-5 1.8-5 4z" fill="rgba(255,255,255,.24)" />
       </template>
+      <template v-else-if="kind === 'spin-wheel'">
+        <circle cx="32" cy="34" r="24" :fill="url(ids.e)" />
+        <path d="M32 34V10A24 24 0 0 1 52.8 22Z" class="o-wh-wedge" />
+        <path d="M32 34L52.8 46A24 24 0 0 1 32 58Z" class="o-wh-wedge" />
+        <path d="M32 34L11.2 46A24 24 0 0 1 11.2 22Z" class="o-wh-wedge" />
+        <circle cx="32" cy="34" r="6.5" class="o-wh-hub" />
+        <circle cx="32" cy="34" r="2.5" class="o-wh-dot" />
+        <path d="M32 2 27 10h10z" class="o-wh-pin" />
+      </template>
       <template v-else>
         <path d="M22 38 16 58l8-4 4 7 4-14zM42 38l6 20-8-4-4 7-4-14z" :fill="url(ids.b)" />
         <circle cx="32" cy="29" r="22" :fill="url(ids.b)" />
@@ -63,10 +77,10 @@
 </template>
 <script setup lang="ts">
 import { computed } from 'vue';
-const props = withDefaults(defineProps<{ kind: 'gift' | 'bank-card' | 'medal' | 'wallet'; tone?: string; muted?: boolean }>(), { tone: 'var(--v5-brand)', muted: false });
+const props = withDefaults(defineProps<{ kind: 'gift' | 'bank-card' | 'medal' | 'wallet' | 'spin-wheel'; tone?: string; muted?: boolean }>(), { tone: 'var(--v5-brand)', muted: false });
 // Gradient ids are per instance so several objects on one page never share a definition.
 const n = Math.random().toString(36).slice(2, 10);
-const ids = { a: 'obj-a-' + n, b: 'obj-b-' + n, c: 'obj-c-' + n, d: 'obj-d-' + n };
+const ids = { a: 'obj-a-' + n, b: 'obj-b-' + n, c: 'obj-c-' + n, d: 'obj-d-' + n, e: 'obj-e-' + n };
 const url = (id: string) => 'url(#' + id + ')';
 const hue = computed(() => props.kind === 'gift' ? 'var(--v5-warning)' : props.tone);
 </script>
@@ -123,4 +137,11 @@ const hue = computed(() => props.kind === 'gift' ? 'var(--v5-warning)' : props.t
 :root:not([data-theme="light"]) .nx-object-icon--wallet :deep(.o3-lo) { stop-color: #B98A2E; }
 :root:not([data-theme="light"]) .nx-object-icon--wallet :deep(.o-stitch) { stroke: rgba(255,255,255,.14); }
 :root:not([data-theme="light"]) .nx-object-icon--wallet :deep(.o-floor), [data-theme="light"] .nx-object-icon--wallet :deep(.o-floor) { fill: rgba(0,0,0,.22); }
+/* Spin wheel: coral body + amber alternating wedges, dark hub and crisp top pointer. */
+.nx-object-icon--spin-wheel :deep(.o-wh-hi) { stop-color: color-mix(in srgb, var(--v5-brand-2) 55%, white); }
+.nx-object-icon--spin-wheel :deep(.o-wh-lo) { stop-color: color-mix(in srgb, var(--v5-brand-2) 82%, black); }
+.nx-object-icon--spin-wheel :deep(.o-wh-wedge) { fill: color-mix(in srgb, var(--v5-warning) 80%, white); opacity: .72; }
+.nx-object-icon--spin-wheel :deep(.o-wh-hub) { fill: var(--v5-ink); }
+.nx-object-icon--spin-wheel :deep(.o-wh-dot) { fill: white; }
+.nx-object-icon--spin-wheel :deep(.o-wh-pin) { fill: white; stroke: var(--v5-ink); stroke-width: 1.5; stroke-linejoin: round; }
 </style>
