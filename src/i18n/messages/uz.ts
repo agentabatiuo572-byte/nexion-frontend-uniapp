@@ -2461,7 +2461,7 @@ export const uz: Messages = {
     errTrialUnavailableTitle: "Sinov qurilmasini hozircha olib boʻlmaydi",
     errTrialUnavailableBody: "Keyinroq urinib koʻring.",
     slotFullTitle: "Barcha slotlar band",
-    slotFullBody: "Bitta slotni boʻshatib, qayta faollashtiring — kod hali ishlatilmagan.",
+    slotFullBody: "Bitta slotni boʻshatib, kodni qayta faollashtiring — u hali ishlatilmagan.",
     slotFullManage: "Qurilmalar",
   },
   // Gift code trial device: remaining time, stop flow, ended state, buy-same and expiry reminder (PRD 礼品码 §6).

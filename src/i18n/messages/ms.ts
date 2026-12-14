@@ -2466,7 +2466,7 @@ export const ms: Messages = {
   },
   // Gift code trial device: remaining time, stop flow, ended state, buy-same and expiry reminder (PRD 礼品码 §6).
   giftTrial: {
-    sourceLabel: "Percubaan kod hadiah",
+    sourceLabel: "Percubaan hadiah",
     sourceShort: "Hadiah",
     remainingDaysOne: "Lebih kurang 1\u00A0hari lagi",
     remainingDays: "Lebih kurang {n}\u00A0hari lagi",
@@ -2496,7 +2496,7 @@ export const ms: Messages = {
     endedAtField: "Tamat",
     notOnAccount: "Peranti ini tiada dalam akaun ini",
     autoRetrying: "Mencuba semula secara automatik",
-    expiryReminderTitle: "Percubaan kod hadiah akan tamat",
+    expiryReminderTitle: "Percubaan hadiah akan tamat",
     expiryReminderBody: "Percubaan {device} tamat {time}",
   },
   store: {
