@@ -47,42 +47,9 @@ export interface GiftCodeRejection {
   seq?: number;
 }
 
-export interface GiftCodeRewardUsdt {
-  amount?: string | null;
-  status?: "AVAILABLE" | "PENDING_REVIEW" | string | null;
-}
-
-export interface GiftCodeRewardUvt {
-  amount?: string | null;
-}
-
-export interface GiftCodeRewardSpinTickets {
-  count?: number | null;
-  usableNow?: boolean | null;
-}
-
-export interface GiftCodeRewardDevice {
-  deviceId?: string | number | null;
-  productNo?: string | null;
-  productCode?: string | null;
-  productName?: string | null;
-  trialDays?: number | null;
-  endsAt?: string | number | null;
-  dailyUvt?: string | number | null;
-}
-
-export interface GiftCodeClaimResult {
-  claimId?: string | null;
-  claimedAt?: string | number | null;
-  maskedCode?: string | null;
-  replayed?: boolean | null;
-  rewards: {
-    usdt?: GiftCodeRewardUsdt | null;
-    uvt?: GiftCodeRewardUvt | null;
-    spinTickets?: GiftCodeRewardSpinTickets | null;
-    device?: GiftCodeRewardDevice | null;
-  };
-}
+export type {
+  GiftCodeClaimResult, GiftCodeRewardDevice, GiftCodeRewardSpinTickets, GiftCodeRewardUsdt, GiftCodeRewardUvt,
+} from "@/api/gift-code-api";
 
 /**
  * Normalizes user-typed or pasted gift code input per PRD §2:

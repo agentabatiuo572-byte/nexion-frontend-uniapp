@@ -5,6 +5,7 @@ import { useGenesis } from "@/store/genesis";
 import { useVRank } from "@/store/v-rank";
 import { useOrders } from "@/store/orders";
 import { useBills } from "@/store/bills";
+import { useGiftCode } from "@/store/gift-code";
 import { useDeposits } from "@/store/deposits";
 import { useStaking } from "@/store/staking";
 import { useCommission } from "@/store/commission";
@@ -114,6 +115,7 @@ export function rebindAccountScopedStores(accountKey: string): void {
   useVRank().bindAccount(accountKey);
   useOrders().bindAccount(accountKey);
   useBills().bindAccount(accountKey);
+  useGiftCode().bindAccount();
   useDeposits().bindAccount(accountKey);
   useStaking().bindAccount(accountKey);
   useCommission().bindAccount(accountKey);
