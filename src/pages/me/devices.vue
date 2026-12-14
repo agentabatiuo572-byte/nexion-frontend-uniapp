@@ -90,7 +90,7 @@
               :active="true"
               :runtime-confirmed="!remoteApiEnabled || app.remoteFleetStatus === 'ready' || app.remoteFleetStatus === 'loading'"
               :tasks-confirmed="tasksConfirmed"
-              :show-action="canControlDevice(d) && (!isGiftTrialDevice(d) || isGiftTrialStopPending(d) || d.availableActions?.includes('STOP_NOW') === true || !remoteApiEnabled)"
+              :show-action="canControlDevice(d) && (!isGiftTrialDevice(d) || isGiftTrialStopPending(d) || app.giftTrialStopState(d.id) === 'submitting' || app.canStopGiftTrial(d))"
               :activate-label="t.myDevices.inventoryRowActivate"
               :deactivate-label="t.myDevices.inventoryRowDeactivate"
               :slots-full-label="t.myDevices.inventoryRowSlotsFull"
