@@ -849,9 +849,10 @@ export const useApp = defineStore("app", () => {
       && latest.availableActions?.includes("STOP_NOW") === true;
   }
 
-  function checkMissingTrialExpiries() {
+  // A fleet read just published by any visible page (bundle purchase too) may check once; retries stay on registered pages.
+  function checkMissingTrialExpiries(afterFleetRead = false) {
     const clock = fleetClock.value;
-    if (!remoteTaskForeground || !taskReadPages.size || !clock || !ownerSlotHolds.size) return;
+    if (!remoteTaskForeground || (!afterFleetRead && !taskReadPages.size) || !clock || !ownerSlotHolds.size) return;
     const now = projectServerNow(clock.serverNow, clock.receivedAt, readMonotonicNowMs());
     const reads = [];
     for (const [id, hold] of ownerSlotHolds) {
@@ -1712,7 +1713,7 @@ export const useApp = defineStore("app", () => {
         remoteWalletReceiptHasSnapshot.value = false;
         remoteFleetStatus.value = "ready";
         remoteWalletAccess.value = paymentAccessReady;
-        checkMissingTrialExpiries();
+        checkMissingTrialExpiries(true);
         saveTabSnapshot(snapshotWrite, "wallet", { usdt: fleet.walletUsdt, nex: fleet.walletNex, today: { usdt: fleet.realizedTodayUsdt, nex: fleet.realizedTodayNex } }, new Date(fleet.serverNow).toISOString());
         return true;
       } catch (cause) {
