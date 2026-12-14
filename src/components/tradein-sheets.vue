@@ -372,6 +372,7 @@ import { trialReservesSlotNow } from "@/store/free-trial";
 import { toast } from "@/store/ui";
 import { getProduct, PRODUCTS } from "@/mock/products";
 import { DEVICE_SPECS, createDevice } from "@/store/device-types";
+import { isGiftTrialDevice } from "@/lib/device-slot-policy";
 import { computeTradeInCredit, getTradeinSourcePrice, ladderBandFor, TRADEIN_LADDER_RULES } from "@/mock/tradein-config";
 import { isDeviceTaskBlocked } from "@/mock/eligibility";
 import { getMonthsSince, isPhaseReached, isTradeInTargetAvailable } from "@/store/product-phase";
@@ -881,7 +882,7 @@ const choiceSources = computed(() => {
   const current = state.value;
   return current.kind === "choice" ? current.tradeInSources
     .map(id => app.devices.find(device => device.id === id))
-    .filter((device): device is Device => !!device && (!remoteApiEnabled || device.paidPriceUsdt > 0)) : [];
+    .filter((device): device is Device => !!device && !isGiftTrialDevice(device) && (!remoteApiEnabled || device.paidPriceUsdt > 0)) : [];
 });
 const choiceReadKey = computed(() => {
   const current = state.value;
@@ -950,7 +951,7 @@ const choiceView = computed(() => {
 });
 
 async function openTradeinQuote(oldDevice: Device, targetKind: DeviceKind, newPrice: number): Promise<void> {
-  if (quoteLoading.value || !props.active || !purchaseMounted || app.deviceControlRestricted || app.deviceControlPreflightDenied) return;
+  if (isGiftTrialDevice(oldDevice) || quoteLoading.value || !props.active || !purchaseMounted || app.deviceControlRestricted || app.deviceControlPreflightDenied) return;
   if (handleOriginalCapacityPurchase(targetKind)) return;
   const requestGeneration = ++quoteRequestGeneration.value;
   if (!remoteApiEnabled) {
@@ -1075,7 +1076,7 @@ async function loadRemoteRetireTargets(recoverDenied = false) {
       || remoteRetirePending.value || remoteRetireRecovering.value) return;
   const config = canonicalTradeinConfig.value;
   const source = app.devices.find((device) => device.id === current.oldDeviceId);
-  if (!config?.enabled || !source || productCatalogState.status !== "ready") return;
+  if (!config?.enabled || !source || isGiftTrialDevice(source) || productCatalogState.status !== "ready") return;
 
   const request = ++remoteRetireRequest;
   const requestScope = captureAccountScope();

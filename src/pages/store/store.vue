@@ -122,6 +122,7 @@ import VsPhoneHero from "@/components/store/vs-phone-hero.vue";
 import TradeinWindowBanner from "@/components/store/tradein-window-banner.vue";
 import { resolveStoreGoalFocus } from "@/lib/store-goal-focus";
 import { productPublishedDailyUsdtRange } from "@/lib/product-estimates";
+import { isOrdinaryActiveDevice } from "@/lib/device-slot-policy";
 import { highestOwnedHardware, storeUpgrade } from "@/lib/store-upgrade";
 import { findDeviceCatalogProduct } from "@/lib/product-media";
 import { useApp } from "@/store/app";
@@ -318,7 +319,7 @@ const ownedCatalogSeries = computed(() => {
   const ladder = yieldAuthority.value.configuredLadder;
   if (!ladder) return undefined;
   const ownedSeries = new Set(ownedDevices.value.flatMap(device => {
-    if (device.activatedAt === null || !device.productCode) return [];
+    if (!isOrdinaryActiveDevice(device) || !device.productCode) return [];
     const code = displayCatalog.value?.ownedLadderSeries?.[device.productCode]
       ?? displayProducts.value.find(product => product.id === device.productCode)?.catalogSeriesCode;
     return code ? [code] : [];
