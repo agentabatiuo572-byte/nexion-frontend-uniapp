@@ -5,7 +5,7 @@
   primary "Done" CTA directly in the body.
 -->
 <template>
-  <view class="gc-res">
+  <view ref="rootRef" class="gc-res">
     <NxResultHead tone="success" size="sheet" :title="t.giftCode.resultTitle">
       <NxCodeValue
         class="gc-res__code"
@@ -122,7 +122,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import NxDeviceIdentityRow from "@/components/ui/nx-device-identity-row.vue";
@@ -223,6 +223,49 @@ const deviceAriaLabel = computed(() => {
   const dailyText = fmt(t.value.giftCode.dailyUvt, { n: dailyUvtParts.value.num });
   return [deviceName.value, trialDaysLabel.value, deviceEndsLine.value, dailyText].filter(Boolean).join(", ");
 });
+
+const rootRef = ref<HTMLElement | { $el?: HTMLElement } | null>(null);
+
+function resolveRootEl(): HTMLElement | null {
+  const raw = rootRef.value;
+  if (!raw) return null;
+  if (typeof HTMLElement !== "undefined" && raw instanceof HTMLElement) return raw;
+  const el = "$el" in raw ? raw.$el : null;
+  return typeof HTMLElement !== "undefined" && el instanceof HTMLElement ? el : null;
+}
+
+function isFocusableVisible(el: HTMLElement | null): el is HTMLElement {
+  if (!el || !el.isConnected || el.getClientRects().length === 0) return false;
+  if (el.closest("[inert]") || el.getAttribute("aria-disabled") === "true") return false;
+  return getComputedStyle(el).visibility === "visible";
+}
+
+function focusReturnTarget(): boolean {
+  if (typeof document === "undefined") return false;
+  const root = resolveRootEl();
+  if (!root || !root.isConnected || root.getClientRects().length === 0) return false;
+  const deviceEl = root.querySelector<HTMLElement>(".gc-res__row--interactive");
+  if (isFocusableVisible(deviceEl)) {
+    deviceEl.focus({ preventScroll: true });
+    if (document.activeElement === deviceEl) return true;
+  }
+  const titleEl = root.querySelector<HTMLElement>(".nx-result-head__title, [role='heading']");
+  if (isFocusableVisible(titleEl)) {
+    if (!titleEl.hasAttribute("tabindex")) {
+      titleEl.setAttribute("tabindex", "-1");
+      titleEl.style.outline = "none";
+      titleEl.addEventListener("blur", () => {
+        titleEl.removeAttribute("tabindex");
+        titleEl.style.removeProperty("outline");
+      }, { once: true });
+    }
+    titleEl.focus({ preventScroll: true });
+    if (document.activeElement === titleEl) return true;
+  }
+  return false;
+}
+
+defineExpose({ focusReturnTarget });
 
 function onOpenDevice() {
   if (!rewards.value.device || !hasDeviceTarget.value) return;

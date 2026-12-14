@@ -340,7 +340,7 @@ const awaitingConfirmation = computed(() => task.value !== null && awaitsExecuti
 const jobRunning = computed(() => Boolean(props.device && !stopPending.value && deviceTaskRunning(props.device) && !awaitingConfirmation.value));
 
 const jobStatKind = computed<"running" | "idle" | "recovering" | "unknown">(() => {
-  if (!hasFleetFacts.value || stopPending.value) return "unknown";
+  if (!hasFleetFacts.value) return "unknown";
   if (recovering.value) return "recovering";
   if (task.value) return "running";
   if (taskHistoryReady.value) return "idle";

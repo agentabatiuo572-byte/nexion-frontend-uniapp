@@ -21,6 +21,7 @@
   >
     <GiftCodeResult
       v-if="state === 'result'"
+      ref="resultRef"
       :result="result"
       @open-device="(device) => emit('open-device', device)"
       @done="emit('done')"
@@ -91,7 +92,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxHintRow, { type NxHintRowTone } from "@/components/ui/nx-hint-row.vue";
 import type { NxIconName } from "@/components/ui/nx-icon.vue";
@@ -156,6 +157,13 @@ const emit = defineEmits<{
 }>();
 
 const t = useT();
+const resultRef = ref<InstanceType<typeof GiftCodeResult> | null>(null);
+
+function focusResultTarget(): boolean {
+  return resultRef.value?.focusReturnTarget() ?? false;
+}
+
+defineExpose({ focusResultTarget });
 
 const sheetOpen = computed(() => props.open && props.state !== "slot-full");
 const sheetVariant = computed<"compact" | "result">(() => (props.state === "result" ? "result" : "compact"));
