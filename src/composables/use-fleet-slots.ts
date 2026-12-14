@@ -30,7 +30,7 @@ function fleetSnapshotReady(app: ReturnType<typeof useApp>) {
 export function slotReplacementCandidates() {
   const app = useApp();
   if (app.deviceControlRestricted || (remoteApiEnabled && !app.remoteFleetHasSnapshot) || !fleetSnapshotReady(app)) return [];
-  return app.visibleDevices.filter(device => isOrdinaryActiveDevice(device) && device.kind !== "unknown"
+  return app.visibleDevices.filter(device => isOrdinaryActiveDevice(device) && canControlDevice(device)
     && deviceOnlineState(device, Date.now()) === "online" && !device.pendingDeactivate && !device.replacement);
 }
 

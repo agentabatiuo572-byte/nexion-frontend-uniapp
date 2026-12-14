@@ -101,7 +101,7 @@ import { useT } from "@/i18n/use-t";
 import { dateLocale, fmt } from "@/i18n/format";
 import { displayNickname } from "@/lib/brand-copy";
 import { remoteApiEnabled } from "@/api/runtime";
-import { isActiveSlotDevice } from "@/lib/device-slot-policy";
+import { isOrdinaryActiveDevice } from "@/lib/device-slot-policy";
 import { useApp } from "@/store/app";
 import { useConfig } from "@/store/config";
 import { useProfile } from "@/store/profile";
@@ -150,10 +150,10 @@ const rewardEffectiveAtText = computed(() => {
   return fmt(t.value.share.posterRewardEffectiveAt, { date });
 });
 
-// 与 Earn 的设备位口径一致；远端设备清单未确认时不展示产出模板。
+// 只统计普通激活设备；远端设备清单未确认时不展示产出模板。
 const fleetReady = computed(() => !remoteApiEnabled || app.remoteFleetStatus === "ready");
 const runningDevices = computed(() => fleetReady.value
-  ? app.visibleDevices.filter(isActiveSlotDevice).length : 0);
+  ? app.visibleDevices.filter(isOrdinaryActiveDevice).length : 0);
 const yieldTodayUsdt = computed(() => {
   if (!remoteApiEnabled) return app.earnings.today;
   if (app.homeTruthStatus !== "ready") return null;
