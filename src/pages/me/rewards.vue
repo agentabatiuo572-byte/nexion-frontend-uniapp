@@ -195,6 +195,7 @@
       </NxSection>
     </view>
     <GiftCodeSheet
+      ref="giftCodeSheetRef"
       :open="giftCodeSheetOpen"
       :state="giftCodeSheetState"
       :code="giftCodeInput"
@@ -212,7 +213,7 @@
       @contact-support="openSupport"
       @manage-devices="openGiftCodeDevices"
       @cancel-slot-full="cancelGiftCodeSlotFull"
-      @open-device="openGiftTrialDevice"
+      @open-device="(device) => openGiftTrialDevice(device, true)"
     />
   </AppChassis>
 </template>
@@ -276,6 +277,7 @@ let releaseActiveRefresh = () => {};
 function invalidateRewardView() {
   rewardViewActive.value = false;
   rewardViewRequest++;
+  giftResultFocusToken++;
   releaseActiveRefresh();
 }
 onHide(invalidateRewardView);
@@ -374,10 +376,13 @@ const {
   recordsStatus: giftCodeRecordsStatus, records: giftCodeRecords, hasMore: giftCodeHasMore,
   loadingMore: giftCodeLoadingMore, reloading: giftCodeReloading,
 } = storeToRefs(gift);
-const giftCodeEntryUnconfirmed = computed(() => gift.state === "unconfirmed");
+const giftCodeSheetRef = ref<InstanceType<typeof GiftCodeSheet> | null>(null);
 const giftCodeSheetOpen = ref(false);
+const giftCodeEntryUnconfirmed = computed(() => gift.state === "unconfirmed" && !giftCodeSheetOpen.value);
 const giftCodeInputFocus = ref(false);
 let returningFromDevices = false;
+let returningFromResultDevice = false;
+let giftResultFocusToken = 0;
 
 const giftCodeEntryAriaLabel = computed(() =>
   giftCodeEntryUnconfirmed.value
@@ -405,9 +410,25 @@ function canCloseGiftCodeSheet() {
 
 function closeGiftCodeSheet() {
   if (!canCloseGiftCodeSheet()) return;
+  giftResultFocusToken++;
+  returningFromResultDevice = false;
   giftCodeSheetOpen.value = false;
   giftCodeInputFocus.value = false;
   gift.close();
+}
+
+async function restoreGiftResultFocus() {
+  const token = ++giftResultFocusToken;
+  await nextTick();
+  for (let frame = 0; frame < 10; frame++) {
+    if (token !== giftResultFocusToken || !rewardViewActive.value || !giftCodeSheetOpen.value || gift.state !== "result") return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    if (giftCodeSheetRef.value?.focusResultTarget()) return;
+    await new Promise((resolve) => {
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => resolve(null));
+      else setTimeout(() => resolve(null), 16);
+    });
+  }
 }
 
 onShow(() => {
@@ -415,6 +436,11 @@ onShow(() => {
   if (returningFromDevices) {
     returningFromDevices = false;
     openGiftCodeSheet();
+  } else if (returningFromResultDevice) {
+    returningFromResultDevice = false;
+    if (giftCodeSheetOpen.value && gift.state === "result") {
+      void restoreGiftResultFocus();
+    }
   }
 });
 onUnmounted(closeGiftCodeSheet);
@@ -590,9 +616,13 @@ function giftTrialDeviceAriaLabel(device: GiftCodeRecordDevice): string {
   return [giftTrialDeviceName(device), ...giftTrialDeviceMeta(device)].filter(Boolean).join(", ");
 }
 
-function openGiftTrialDevice(device: GiftCodeRecordDevice) {
+function openGiftTrialDevice(device: GiftCodeRecordDevice, fromResultSheet = false) {
   if (!hasDeviceDetailTarget(device)) return;
-  void navTo(`/pages/earn/device-detail?id=${encodeURIComponent(String(device.deviceId).trim())}`);
+  const trackReturn = fromResultSheet && giftCodeSheetOpen.value && gift.state === "result";
+  if (trackReturn) returningFromResultDevice = true;
+  void navTo(`/pages/earn/device-detail?id=${encodeURIComponent(String(device.deviceId).trim())}`).then((navigated) => {
+    if (!navigated && trackReturn) returningFromResultDevice = false;
+  });
 }
 
 defineExpose({
@@ -850,7 +880,7 @@ const hintStyle: CSSProperties = {
   flex: none;
 }
 .gift-entry__body {
-  flex: 1 1 168px;
+  flex: 1 1 184px;
   min-width: 0;
 }
 .gift-entry__title {
