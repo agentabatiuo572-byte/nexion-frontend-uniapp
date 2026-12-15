@@ -44,6 +44,10 @@ function canShowOnRoute(route: string) {
     && (!isPublicAuthRoute(route) || isPublicReadingRoute(route));
 }
 
+export function reminderDialogAllowed(route: string) {
+  return canShowOnRoute(route) && !barOnlyRoutes.has(route) && !gateActive.value;
+}
+
 function revokeAvatar(source: string) {
   if (source.startsWith("blob:") && typeof URL !== "undefined") URL.revokeObjectURL(source);
 }
@@ -154,6 +158,8 @@ export const useStrongReminder = defineStore("strongReminder", () => {
   let reading: Promise<void> | null = null;
   let readQueued = false;
   let hasInitialRead = false;
+  // Unlike hasInitialRead (chat entry), a failed first attempt also releases the next automatic dialog.
+  const initialReadSettled = ref(false);
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let retryAttempt = 0;
   let readFailed = false;
@@ -236,6 +242,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
     opening.value = false;
     chatArrival = null;
     hasInitialRead = false;
+    initialReadSettled.value = sameAccountExit;
     readQueued = false;
     resetRecovery();
     applyPending(null);
@@ -267,6 +274,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
         while (readQueued && canRead() && reportingId.value === null) {
           readQueued = false;
           if (retryNotBefore() > Date.now()) {
+            initialReadSettled.value = true;
             readFailed = true;
             break;
           }
@@ -285,6 +293,8 @@ export const useStrongReminder = defineStore("strongReminder", () => {
               readDenied = true;
               invalidateAccountData(true);
             } else if (version === readVersion && canRead()) readFailed = isTransientReadFailure(cause);
+          } finally {
+            if (epoch === accountEpoch && version === readVersion && canRead() && !readQueued) initialReadSettled.value = true;
           }
         }
       }).finally(() => {
@@ -310,6 +320,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
       resetRecovery();
       hasInitialRead = true;
       applyPending(value);
+      initialReadSettled.value = true;
     } catch (cause) {
       if (epoch !== accountEpoch) return;
       if (isReadAuthorizationDenial(cause)) {
@@ -368,6 +379,6 @@ export const useStrongReminder = defineStore("strongReminder", () => {
     invalidateAccountData();
   });
 
-  return { reminder, surface, presentationEpoch, collapse, openConversation, captureChatEntry,
+  return { reminder, surface, presentationEpoch, initialReadSettled, opening, collapse, openConversation, captureChatEntry,
     bindAccount, start, stop, refresh, reportOpened };
 });

@@ -38,6 +38,7 @@ import { useRewardsSeen } from "@/store/rewards-seen";
 import { useSponsorship } from "@/store/sponsorship";
 import { useConversations } from "@/store/conversations";
 import { useStrongReminder } from "@/store/strong-reminder";
+import { useImportantNotice } from "@/store/important-notice";
 import { useRankSnapshot } from "@/store/rank-snapshot";
 import { useGenesisPoints } from "@/store/genesis-points";
 import { useNetworkRank } from "@/store/network-rank";
@@ -87,6 +88,7 @@ export function isCurrentAccountScope(request: RemoteAccountRequest): boolean {
  * sponsorship 的推荐归因也按账号重绑，避免同设备不同账号串展示/串礼。
  */
 export function rebindAccountScopedStores(accountKey: string): void {
+  useImportantNotice().bindAccount(accountKey);
   useStrongReminder().bindAccount(accountKey);
   revokeAcceptedTabSnapshots();
   useMessageDrawer().bindAccount();

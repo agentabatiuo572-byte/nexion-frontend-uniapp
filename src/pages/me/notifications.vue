@@ -460,6 +460,7 @@ import { useGenesisConfig } from "@/store/genesis-config";
 import { useLocaleStore } from "@/store/locale";
 import { useMessageDrawer } from "@/store/message-drawer";
 import { EARNING_NOTIFICATION_REMOVED, useNotifications, type Notification } from "@/store/notifications";
+import { useImportantNotice } from "@/store/important-notice";
 import { useTheme } from "@/store/theme";
 import { confirm, toast, useUI } from "@/store/ui";
 
@@ -472,6 +473,7 @@ const theme = useTheme();
 const app = useApp();
 const ui = useUI();
 const notifs = useNotifications();
+const importantNotice = useImportantNotice();
 const conversations = useConversations();
 const center = useMessageDrawer();
 const genesisCfg = useGenesisConfig();
@@ -930,8 +932,21 @@ function openServiceRow(row: ServiceRow) {
   navTo(row.route);
 }
 
-function toggle(n: Notification) {
+let noticeTap = 0;
+async function toggle(n: Notification) {
   if (openedSwipeKey.value) { closeOpenSwipe(); return; }
+  const tap = ++noticeTap;
+  if (n.noticeNo) {
+    const intent = captureIntent();
+    const language = locale.code;
+    const current = () => tap === noticeTap && isCurrentIntent(intent) && language === locale.code
+      && notifs.items.some(item => item.id === n.id && item.noticeNo === n.noticeNo);
+    await notifs.markRead(n.id);
+    if (!current()) return;
+    const opened = await importantNotice.openFromNotification(n.noticeNo, current);
+    if (current()) expandedId.value = opened ? null : n.id;
+    return;
+  }
   if (n.earning) { void openEarningDetail(n, n.earning); return; }
   if (directNotice(n)) { void onTap(n); return; }
   const opening = expandedId.value !== n.id;
@@ -1163,6 +1178,7 @@ onShow(() => {
   pageVisible.value = true;
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(async () => {
+    void importantNotice.refresh();
     const intent = captureIntent();
     void clearedAdvisorRecovery.retry();
     const [, detailsReady] = await Promise.all([
@@ -1185,6 +1201,7 @@ useBoundAccountRead({
     if (earningDetail.value?.state === "loading") {
       void readEarningDetail().catch(() => { /* The failed state starts read recovery. */ });
     }
+    void importantNotice.refresh();
     await Promise.all([refreshHealthyNotifications(), refreshHealthyService()]);
   },
 });

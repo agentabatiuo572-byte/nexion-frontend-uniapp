@@ -25,6 +25,7 @@ export interface CanonicalNotification {
   readAt: number | null;
   deletable: boolean;
   earning?: NotificationEarning;
+  noticeNo?: string;
 }
 
 export interface CanonicalNotificationPage {
@@ -123,6 +124,8 @@ function parseNotification(value: unknown): CanonicalNotification {
   }
   const rawKind = kind.toLowerCase();
   const item = { id, kind: rawKind, priority, title, body, ctaLabel, ctaHref, createdAt, readAt, deletable: row.deletable === true };
+  const noticeNo = text(row.noticeNo);
+  if (rawKind === "system" && noticeNo) return { ...item, noticeNo };
   return rawKind === "earning_credited" ? { ...item, earning: parseEarning(row.earning) } : item;
 }
 

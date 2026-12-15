@@ -28,6 +28,7 @@ import { applyDemoOrderTopupEvent, applyDemoOrderTopupScene, demoOrderTopupRespo
 import { demoRankSalaryCommand, isRankSalaryCommand } from './lib/prototype-demo-rank-salary.mjs';
 import { createTrialLifecyclePreview } from './lib/trial-lifecycle-preview-fixture.mjs';
 import { strongReminderOpenedPath } from './lib/strong-reminder-preview-fixture.mjs';
+import { importantNoticePath, importantNoticeResponse, selectImportantNotice } from './lib/important-notice-preview-fixture.mjs';
 const root=path.resolve(process.env.DEMO_BUILD_ROOT||path.join(import.meta.dirname,'../dist/build/h5'));
 const port=Number(process.env.DEMO_PORT||5190);
 const state=structuredClone(demoDefaults),routes=[],init=[];
@@ -109,6 +110,8 @@ function previewScenarioPage(scenario,keys,purchaseCashierPrefix,eventScene,reco
   // Only the preview translates its validated HTTPS provider address to a loopback page.
   const openPopup=window.open;
   window.open=function(...args){
+    // No external IM request leaves the local preview.
+    if(args[0]==='https://t.me/uvel_preview'||args[0]==='https://wa.me/00000000000')args[0]='about:blank';
     const popup=openPopup.apply(this,args);
     if(!popup||args[0]!=='about:blank'||args[1]!=='_blank'||!/^#\/pages\/(login\/login|register\/register|me\/security)(?:\?|$)/.test(location.hash))return popup;
     let providerOrigin;
@@ -288,6 +291,7 @@ const server=http.createServer(async(req,res)=>{
           Object.assign(state,structuredClone(demoDefaults),{accountCreatedAt,supportConversationSequence});
         }
         state.previewFactsAt??=startedAt;
+        selectImportantNotice(state,update,locale);
         updatePreviewHomeDisplay(state,update,Date.now());
         // A live trial conversion policy change keeps existing quotes and payment intents.
         if(typeof update.trialConversionEnabled==='boolean')state.trialConversionEnabled=update.trialConversionEnabled;
@@ -630,6 +634,13 @@ const server=http.createServer(async(req,res)=>{
       const conversationDelete=req.method==='DELETE'&&/^\/api\/app\/support\/conversations\/DEMO-SUPPORT-\d+$/.test(url.pathname);
       const notificationDelete=req.method==='DELETE'&&/^\/api\/notifications\/[^/]+$/.test(url.pathname);
       if(notificationDelete&&!previewAccountId(state,req.headers))return sendJson(res,{code:401,message:'AUTH_REQUIRED',data:null},401);
+      const noticePath=importantNoticePath.exec(url.pathname);
+      if(noticePath&&req.method===(noticePath[2]?'POST':'GET')){
+        const account=previewAccountId(state,req.headers);
+        if(!account)return sendJson(res,{code:401,message:'AUTH_REQUIRED',data:null},401);
+        const data=importantNoticeResponse(state,account,noticePath,url.searchParams.get('locale')??locale);
+        return sendJson(res,{code:0,message:'OK',data});
+      }
       const strongReminderOpen=req.method==='POST'&&strongReminderOpenedPath.test(url.pathname);
       const genesisPurchase=req.method==='POST'&&url.pathname==='/api/genesis/purchase';
       if(req.method!=='GET'&&!genesisPurchase&&!securityRevoke&&!realtimeTicket&&!trialWrite&&!dayOneRoiObservation&&!conversationDelete&&!notificationDelete&&!strongReminderOpen&&!modeledWrite.test(url.pathname)&&!withdrawalRequest&&!modeledBankWrite&&!modeledBankTopup&&url.pathname!=='/api/legal/risk-disclosure/acknowledgment')return sendJson(res,{code:409,message:'该演示操作尚未配置，请使用外侧面板切换状态',data:null},409);

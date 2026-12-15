@@ -222,6 +222,27 @@ export async function closeDialogBeforePagePush(close: () => void): Promise<bool
   return waitForDialogPageEntry();
 }
 
+/** Keep the dialog mounted until navigation succeeds. Only surrender its H5 history step,
+ * restoring that step on refusal so browser back still dismisses the same dialog. */
+export async function navigateFromOpenDialog(navigate: () => Promise<boolean>): Promise<boolean> {
+  // #ifdef H5
+  const marker = markerOf(history.state);
+  if (marker !== null) {
+    const layer = layerEntries.find(entry => entry.id === marker)?.layer;
+    if (!layer || topLayer()?.layer !== layer) return false;
+    releaseLayerEntry(layer);
+    let opened = false;
+    try {
+      if (await waitForDialogPageEntry() && topLayer()?.layer === layer) opened = await navigate();
+      return opened;
+    } finally {
+      if (!opened && topLayer()?.layer === layer && markerOf(history.state) === null) pushLayerEntry(layer);
+    }
+  }
+  // #endif
+  return navigate();
+}
+
 /** Let a closing layer finish its own history steps before pushing a page. */
 export async function waitForDialogPageEntry(): Promise<boolean> {
   // #ifdef H5

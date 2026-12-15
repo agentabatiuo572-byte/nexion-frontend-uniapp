@@ -12,6 +12,7 @@ import { ensureEarningsReleaseStatus } from "@/store/earning-release";
 import { refreshRemoteFleetAfterCatalog } from "@/lib/e3-fleet-bootstrap";
 import { useProfile } from "@/store/profile";
 import { useStrongReminder } from "@/store/strong-reminder";
+import { useImportantNotice } from "@/store/important-notice";
 import { apiRuntimeConfig, authApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { hydrateCurrentProfileLocale } from "@/lib/locale-profile-sync-runtime";
 import { afterLegalTermsAcknowledged } from "@/lib/legal-terms-gate-runtime";
@@ -191,6 +192,7 @@ export function completeSignIn(options: CompleteSignInOptions): CompleteSignInRe
       // #endif
       acceptTabSnapshotBinding(options.snapshotReason === "resume");
       if (!completionStillApplied && options.snapshotReason !== "resume") {
+        useImportantNotice().bindAccount(options.identity, "new-login");
         useStrongReminder().bindAccount(options.identity, "new-login");
       }
     }

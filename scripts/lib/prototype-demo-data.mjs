@@ -21,6 +21,7 @@ import { auxiliaryDemo, demoCurrentTaskSample, recordDemoTaskCancellation } from
 import { ambassadorDemo } from './prototype-demo-ambassador.mjs';
 import { supportDemo } from './prototype-demo-support.mjs';
 import { strongReminderScenes } from './strong-reminder-preview-fixture.mjs';
+import { importantNoticeRows, importantNoticeScenes } from './important-notice-preview-fixture.mjs';
 import { stakingDemo } from './prototype-demo-staking.mjs';
 import { demoEarningBillRefs, demoEarningCredits, demoNotificationPage, demoNotifications, demoReceiptTodayByDevice, demoWithEarningReceiptTasks } from './prototype-demo-notifications.mjs';
 import { accountDemo, accountDeletionWallet, demoCatalogLanguage } from './prototype-demo-account.mjs';
@@ -132,6 +133,7 @@ Object.assign(demoDefaults,{
   genesisShowcaseState:'hidden',
   genesisHolderAccount:null,
   strongReminderState:'none',
+  importantNoticeState:'none',
   oauthProviderScenario:'normal',
   inviteCodeRequiredState:'legacy',
   welcomeGiftState:'not-found',
@@ -147,6 +149,7 @@ Object.assign(demoDefaults,{
 export const demoOptions = {
   genesisShowcaseState:[['hidden','隐藏'],['teaser','预告（市场未开放）'],['open','开放']],
   strongReminderState: strongReminderScenes,
+  importantNoticeState: importantNoticeScenes,
   savedAttemptState: savedAttemptOptions,
   oauthProviderScenario: oauthProviderOptions,
   inviteCodeRequiredState: [['legacy','字段未交付'], ['off','邀请码选填'], ['on','邀请码必填'], ['stale','配置选填 · 建号要求邀请码']],
@@ -2263,7 +2266,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       const device=demoFixture(new URL('/api/devices/earnings',url.origin),locale,state,request).devices[0];
       const orders=demoAccountOrders(url,locale,state,now);
       const order=orders.find(item=>item.orderNo==='DEMO-ORDER-002')??orders.find(item=>item.paymentStatus==='PAID');
-      return demoNotifications(locale,state,now,device,order,demoCreditedDeposit(state));
+      const notices=importantNoticeRows(state,previewAccountId(state,request.headers?.()??{}));
+      return demoNotifications(locale,state,now,device,order,demoCreditedDeposit(state),notices);
     };
     if(pathname==='/api/notifications')return demoNotificationPage(notificationRows(),url.searchParams,{
       includeActionableUnread:state.fleetState!=='earning-credit',

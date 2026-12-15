@@ -141,7 +141,7 @@ export function demoEarningReceipt(sample, detail = false) {
 }
 
 // Isolated preview records; routes resolve to the same fixture's orders/devices.
-export function demoNotifications(locale, state, now, device, order, deposit) {
+export function demoNotifications(locale, state, now, device, order, deposit, notices = []) {
   // Payment text shows two decimals (decimal HALF_UP) and thousands separators (06 §6.2), like the App's payment copy;
   // the order keeps full precision.
   const usdt = value => {
@@ -159,6 +159,7 @@ export function demoNotifications(locale, state, now, device, order, deposit) {
     return date.getTime();
   };
   let rows = [
+    ...notices.flatMap(row => row.notification ? [row.notification] : []),
     // fleetState=none has no device to announce.
     ...(device ? [{ id: 901, kind: 'device', title: text('设备已开始运行', 'Device is running', 'Thiết bị đang chạy'),
       body: text(`设备 ${device.instanceNo} 已上线，可查看运行状态与收益。`, `Device ${device.instanceNo} is online. View its status and earnings.`, `Thiết bị ${device.instanceNo} đã trực tuyến. Xem trạng thái và thu nhập.`),

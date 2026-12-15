@@ -154,6 +154,7 @@
       <!-- 客服强提醒(03 §3.5 / 04 §4.5):弹窗只在可见页挂,悬浮条与让位同一谓词。 -->
       <StrongReminderBar :show="reminderBarVisible && reminderBarPlaced" :top="reminderBarTop" :active="pageVisible && hostVisible" />
       <StrongReminderDialog :active="pageVisible && hostVisible" />
+      <ImportantNoticeDialog :active="pageVisible && hostVisible" />
     </template>
 
     <!-- Global overlay host (toast / confirm / netError) -->
@@ -185,6 +186,7 @@ import StickyCtaBar from "@/components/sticky-cta-bar.vue";
 import PendingCheckoutBar from "@/components/pending-checkout-bar.vue";
 import StrongReminderBar from "@/components/support/strong-reminder-bar.vue";
 import StrongReminderDialog from "@/components/support/strong-reminder-dialog.vue";
+import ImportantNoticeDialog from "@/components/important-notice-dialog.vue";
 import { useStrongReminder } from "@/store/strong-reminder";
 import TradeinSheets from "@/components/tradein-sheets.vue";
 import LuckySpinSheet from "@/components/lucky-spin-sheet.vue";
