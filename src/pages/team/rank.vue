@@ -132,16 +132,12 @@
         </view>
         </template>
         <EmptyState v-else-if="vState.remoteError" kind="recoverable-error" page title-id="rank-result" :title="rankReadTitle" :cta-label="t.ui.reload" :cta-busy="rankReloading" :cta-disabled="rankCooling && !rankReloading" :cta-note="rankCooling && !rankReloading && !vState.readDenial ? t.ui.refreshFailed : undefined" @cta="retryRank" />
-        <!-- 首次加载（03 §3.4）：焦点卡、月薪卡、横条按各自尺寸的静止占位，不闪烁；读到数据后换成真实内容。 -->
+        <!-- 首次加载（03 §3.4）：展柜卡、条件卡、月薪卡、横条按各自尺寸的静止占位，不闪烁；读到数据后换成真实内容。 -->
         <view v-else class="rank-loading" role="status" aria-busy="true" :aria-label="t.rank.loading">
-          <view class="rank-focus nx-tint rank-loading__focus" aria-hidden="true">
-            <view class="rank-loading__badge" />
-            <view class="rank-loading__bar rank-loading__bar--caption" />
-            <view class="rank-loading__bar rank-loading__bar--num" />
-            <view class="rank-loading__conditions">
-              <view class="rank-loading__head"><view class="rank-loading__bar rank-loading__bar--title" /><view class="rank-loading__bar rank-loading__bar--tag" /></view>
-              <view v-for="n in 4" :key="n" class="rank-loading__row"><view class="rank-loading__ring" /><view class="rank-loading__bar rank-loading__bar--name" /><view class="rank-loading__bar rank-loading__bar--value" /></view>
-            </view>
+          <view class="rank-card rank-loading__crest" aria-hidden="true"><view class="rank-loading__badge" /></view>
+          <view class="rank-card rank-cond-card" aria-hidden="true">
+            <view class="rank-loading__head"><view class="rank-loading__bar rank-loading__bar--title" /><view class="rank-loading__bar rank-loading__bar--tag" /></view>
+            <view v-for="n in 4" :key="n" class="rank-loading__row"><view class="rank-loading__ring" /><view class="rank-loading__bar rank-loading__bar--name" /><view class="rank-loading__bar rank-loading__bar--value" /></view>
           </view>
           <view class="rank-salary-ph" aria-hidden="true">
             <view class="rank-salary-ph__head"><view class="rank-loading__icon" /><view class="rank-loading__bar rank-loading__bar--title" /><view class="rank-loading__bar rank-loading__bar--tag" /></view>
@@ -787,12 +783,10 @@ useAutoRecovery({
 .rank-scope-link > svg { flex:none; }
 .rank-scope-link:focus-visible { outline:2px solid var(--v5-brand);outline-offset:3px; }
 /* 首次加载占位（V06）：焦点卡、月薪卡、横条按真实尺寸画静止灰条，不闪烁（07、design-rules）。 */
-.rank-loading__focus { --nx-tint:var(--v5-ink);display:flex;flex-direction:column;align-items:center; }
 .rank-loading__bar { height:12px;border-radius:999px;background:color-mix(in srgb,var(--v5-ink) 8%,transparent); }
-.rank-loading__badge { width:128px;height:128px;margin:var(--v5-space-6) 0 var(--v5-space-3);border-radius:50%;background:color-mix(in srgb,var(--v5-ink) 8%,transparent); }
+.rank-loading__crest { display:flex;align-items:center;justify-content:center;box-sizing:border-box;height:302px;padding:0;border-radius:28px; }
+.rank-loading__badge { width:112px;height:112px;border-radius:50%;background:color-mix(in srgb,var(--v5-ink) 8%,transparent); }
 .rank-loading__bar--caption { width:56px;margin:2px 0; }
-.rank-loading__bar--num { width:48px;height:24px;margin:5px 0; }
-.rank-loading__conditions { width:100%;margin-top:var(--v5-space-5);padding-top:16px;border-top:1px solid color-mix(in srgb,var(--v5-ink) 8%,transparent); }
 .rank-loading__head { display:flex;align-items:center;justify-content:space-between;min-height:24px;margin-bottom:var(--v5-space-1); }
 .rank-loading__bar--title { width:88px; }
 .rank-loading__bar--tag { width:56px;height:24px; }
@@ -817,7 +811,7 @@ useAutoRecovery({
 /* 高度为 0 的粘性层，底色画在伪元素上：不占流，也不与舞台的负外边距折叠。 */
 /* V7 纯色条件卡（.hero--cond）：舞台是本屏区焦点，条件区改为纯色卡。 */
 .rank-cond-card { padding:16px 20px; }
-.rank-crest-card + .rank-cond-card { margin-top:var(--ui-space-card-gap); }
+.rank-crest-card + .rank-cond-card, .rank-loading__crest + .rank-cond-card { margin-top:var(--ui-space-card-gap); }
 .rank-cond-card__footer { margin-top:12px;padding-top:0;min-height:44px;justify-content:flex-end; }
 /* 「另需」文字条件（2.3）：12/16 ink-3 小标题；行＝28px 中性圆＋16px 图形｜名称，右侧空。 */
 .rank-also { display:block;margin-top:10px;font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);color:var(--v5-ink-3); }
