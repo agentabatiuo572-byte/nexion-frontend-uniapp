@@ -16,6 +16,7 @@ export interface NoticeViewConfig {
   note: string;
   hasAdvisor: boolean;
   active: boolean;
+  badgeLoaded: boolean;
   ready: boolean;
   session: number;
   backgrounded: boolean;
@@ -162,7 +163,7 @@ class NoticeViewController {
   private canvasKey = "";
   private svgKey = "";
   private session = -1;
-  private readyReportedSession = -1;
+  private decoding = false;
 
   // Layout / listeners
   private resizeObserver: ResizeObserver | null = null;
@@ -257,7 +258,7 @@ class NoticeViewController {
     this.ensureObservers(host);
 
     // Check badge image decode readiness in the view layer
-    if (!next.ready && next.active) {
+    if (next.badgeLoaded && !this.decoding && !next.ready && next.active) {
       this.checkBadgeDecode(host, next.session);
     }
 
@@ -322,49 +323,24 @@ class NoticeViewController {
   }
 
   private checkBadgeDecode(host: HTMLElement, session: number) {
-    const report = () => {
-      if (this.destroyed || this.session !== session || this.readyReportedSession === session) return;
-      this.readyReportedSession = session;
-      this.owner?.callMethod("onViewBadgeReady", session);
-    };
-    if (this.isFunds) {
-      report();
-      return;
-    }
-    const img = host.querySelector<HTMLImageElement>(".ind-crest-img img")
-      ?? host.querySelector<HTMLImageElement>("img.ind-crest-img");
+    // uni-image inserts the actual bitmap before emitting load, including on App-Plus.
+    const img = host.querySelector<HTMLImageElement>(".ind-crest-img img, img.ind-crest-img");
     if (!img) return;
-    if (img.complete) {
-      if (typeof img.decode === "function" && img.naturalWidth > 0) {
-        void img.decode().catch(() => undefined).finally(report);
-      } else {
-        report();
-      }
-      return;
-    }
-    const onDone = () => {
-      img.removeEventListener("load", onDone);
-      img.removeEventListener("error", onErr);
-      if (typeof img.decode === "function" && img.naturalWidth > 0) {
-        void img.decode().catch(() => undefined).finally(report);
-      } else {
-        report();
+    this.decoding = true;
+    const report = (decoded: boolean) => {
+      if (!this.destroyed && this.session === session) {
+        this.owner?.callMethod("onViewBadgeReady", { session, decoded });
       }
     };
-    const onErr = () => {
-      img.removeEventListener("load", onDone);
-      img.removeEventListener("error", onErr);
-      report();
-    };
-    img.addEventListener("load", onDone, { once: true });
-    img.addEventListener("error", onErr, { once: true });
+    if (typeof img.decode === "function") void img.decode().then(() => report(true), () => report(false));
+    else report(img.naturalWidth > 0);
   }
 
   private clearOrbitSlots(host: HTMLElement) {
     const back = host.querySelector<HTMLElement>("[data-orbit-back]");
     const front = host.querySelector<HTMLElement>("[data-orbit-front]");
-    if (back) back.replaceChildren();
-    if (front) front.replaceChildren();
+    if (back) back.textContent = "";
+    if (front) front.textContent = "";
     this.svgKey = "";
   }
 
@@ -397,8 +373,8 @@ class NoticeViewController {
     const frontSlot = host.querySelector<HTMLElement>("[data-orbit-front]");
     if (!backSlot || !frontSlot) return;
 
-    backSlot.replaceChildren();
-    frontSlot.replaceChildren();
+    backSlot.textContent = "";
+    frontSlot.textContent = "";
 
     const back = document.createElement("canvas");
     const front = document.createElement("canvas");

@@ -65,7 +65,7 @@ export const useImportantNotice = defineStore("importantNotice", () => {
   // No host during a page handoff is not itself a blocked page. Keep the current read
   // alive, but never present (or keep a candidate) without a visible destination.
   const availability = computed(() => {
-    if (!active.value || !foregroundReadAllowed() || notice.value || used.value) return "blocked";
+    if (!active.value || !foregroundReadAllowed() || manual.value || used.value) return "blocked";
     const route = visibleModalHost.value?.route.value;
     if (!route) return "between";
     return reminderDialogAllowed(route) && !visibleModalOccupied.value && !visibleModalExiting.value
@@ -74,13 +74,20 @@ export const useImportantNotice = defineStore("importantNotice", () => {
   const canPresent = computed(() => availability.value === "ready");
   const waiting = computed(() => canPresent.value && (!reminder.initialReadSettled || replaying.value));
   const blocksMilestone = computed(() => waiting.value || reading.value || !!notice.value);
-  const canRead = computed(() => canPresent.value && !waiting.value);
+  const canRead = computed(() => canPresent.value && !waiting.value && !notice.value);
+
+  // An automatic notice waiting for its badge reserves only the milestone slot.
+  function discardPreload() {
+    if (notice.value && !manual.value && !used.value) notice.value = null;
+  }
+  watch(() => locale.code, discardPreload, { flush: "sync" });
 
   let readDue = true;
   function blockedPageShown() {
     readDue = true;
     readVersion++;
     reading.value = false;
+    discardPreload();
   }
   async function refresh() {
     if (reading.value || !current()) return;
@@ -105,16 +112,20 @@ export const useImportantNotice = defineStore("importantNotice", () => {
   }
   watch([availability, canRead], ([state, allowed]) => {
     if (state === "blocked") blockedPageShown();
+    else if (state === "between" && notice.value) blockedPageShown();
     else if (allowed && readDue) void refresh();
   }, { flush: "sync" });
 
   function shown(value: ImportantNotice) {
-    if (value !== notice.value || manual.value || used.value || !current()) return;
+    if (value !== notice.value || !current()) return false;
+    if (manual.value || used.value) return true;
+    if (!canPresent.value) return false;
     used.value = true;
     // #ifdef H5
     try { sessionStorage.setItem(shownKey + account, "1"); } catch { /* In-memory round remains in force. */ }
     // #endif
     void importantNoticeApi.report(value.noticeNo, "shown", requests.signal).catch(() => { /* shown is best effort */ });
+    return true;
   }
 
   async function openFromNotification(no: string, stillHere: () => boolean) {
@@ -186,7 +197,7 @@ export const useImportantNotice = defineStore("importantNotice", () => {
   }
   async function act() {
     const value = notice.value;
-    if (!value || busy.value || !current()) return;
+    if (!value || (!manual.value && !used.value) || busy.value || !current()) return;
     const { action } = value;
     if (action.type === "IM") return openIm(value, action.url);
     busy.value = true;

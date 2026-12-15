@@ -11,7 +11,7 @@
   `active` prop is an optional fallback for the very first frame.
 -->
 <template>
-  <view v-bind="$attrs" :id="chassisHostId" class="nx-chassis" :class="{ 'nx-chassis--dialog-lifted': liftedLocks > 0, 'nx-chassis--reminder-in': reminderShift === 'in', 'nx-chassis--reminder-out': reminderShift === 'out' }" :lang="contentLang" :data-tab-key="tabHost ? tabLocationKey : undefined" :data-tab-revision="tabHost ? tabRevision : undefined" :data-page-visit="pageVisit" :data-page-visible="pageVisible && hostVisible ? 'true' : 'false'" style="background: var(--v5-bg)" :chrome-config="chromeConfiguration" :change:chrome-config="chromeView.update" :data-native-chrome="nativeChromeAttr" :data-native-chrome-reason="nativeChromeAttr ? nativeChromeReasonText : undefined" :data-native-chrome-active="nativeChromeOnScreen ? 'true' : undefined" :data-native-chrome-shown="webChromeHidden ? 'true' : undefined">
+  <view v-bind="$attrs" :id="chassisHostId" class="nx-chassis" :class="{ 'nx-loops-paused': importantNoticeVisible, 'nx-chassis--dialog-lifted': liftedLocks > 0, 'nx-chassis--reminder-in': reminderShift === 'in', 'nx-chassis--reminder-out': reminderShift === 'out' }" :lang="contentLang" :data-tab-key="tabHost ? tabLocationKey : undefined" :data-tab-revision="tabHost ? tabRevision : undefined" :data-page-visit="pageVisit" :data-page-visible="pageVisible && hostVisible ? 'true' : 'false'" style="background: var(--v5-bg)" :chrome-config="chromeConfiguration" :change:chrome-config="chromeView.update" :data-native-chrome="nativeChromeAttr" :data-native-chrome-reason="nativeChromeAttr ? nativeChromeReasonText : undefined" :data-native-chrome-active="nativeChromeOnScreen ? 'true' : undefined" :data-native-chrome-shown="webChromeHidden ? 'true' : undefined">
     <!-- Status bar safe area (real on device, ~0 on desktop H5) -->
     <DeviceStatusBar />
 
@@ -123,7 +123,7 @@
     <!-- Bottom chrome: floating pill TabBar (tab routes) + home indicator (always) -->
     <view class="nx-tabbar-wrap">
       <!-- Anchor to the actual navigation height, including its safe area. -->
-      <SupportBubble v-if="showFloatingSupport" :active="pageVisible && hostVisible" :dimmed="scrolling" :lift="supportLift" />
+      <SupportBubble v-if="showFloatingSupport" :active="pageVisible && hostVisible" :dimmed="scrolling || importantNoticeVisible" :lift="supportLift" />
       <GlassSegments v-if="isTabRoute" :key="navigationReset" class="nx-tabbar-pill" data-native-slot="tabbar" :aria-hidden="nativeChromeOnScreen ? 'true' : undefined" variant="navigation" selection="flat" :options="navigationOptions" :model-value="activeTab" :from-value="navigationReset || nativeChromeOnScreen ? undefined : navigationFrom" :navigation-on-arrival="tabHost ? false : undefined" :still="nativeChromeOnScreen" @select="selectNavigation">
         <template #option="{ option: tab, selected }">
           <view class="nx-tab__icon" aria-hidden="true">
@@ -154,7 +154,7 @@
       <!-- 客服强提醒(03 §3.5 / 04 §4.5):弹窗只在可见页挂,悬浮条与让位同一谓词。 -->
       <StrongReminderBar :show="reminderBarVisible && reminderBarPlaced" :top="reminderBarTop" :active="pageVisible && hostVisible" />
       <StrongReminderDialog :active="pageVisible && hostVisible" />
-      <ImportantNoticeDialog :active="pageVisible && hostVisible" />
+      <ImportantNoticeDialog :active="pageVisible && hostVisible" @visibility-change="importantNoticeVisible = $event" />
     </template>
 
     <!-- Global overlay host (toast / confirm / netError) -->
@@ -187,6 +187,7 @@ import PendingCheckoutBar from "@/components/pending-checkout-bar.vue";
 import StrongReminderBar from "@/components/support/strong-reminder-bar.vue";
 import StrongReminderDialog from "@/components/support/strong-reminder-dialog.vue";
 import ImportantNoticeDialog from "@/components/important-notice-dialog.vue";
+import { importantNoticeVisibleKey } from "@/composables/use-important-notice-dialog";
 import { useStrongReminder } from "@/store/strong-reminder";
 import TradeinSheets from "@/components/tradein-sheets.vue";
 import LuckySpinSheet from "@/components/lucky-spin-sheet.vue";
@@ -374,6 +375,8 @@ watch(
 // both App and H5. Only scrolling edges and an explicit refresh intent cross back.
 const scrollEl = ref<unknown>(null);
 const scrolling = ref(false);
+const importantNoticeVisible = ref(false);
+provide(importantNoticeVisibleKey, readonly(importantNoticeVisible));
 provide(CHASSIS_SCROLLING, readonly(scrolling));
 provide(CHASSIS_QUERY_SCOPE, getCurrentInstance()!.proxy!);
 const scrollLocks = ref(0);

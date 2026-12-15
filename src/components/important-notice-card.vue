@@ -58,7 +58,7 @@
               :src="badgeSrc"
               mode="aspectFit"
               aria-hidden="true"
-              @load="onBadgeLoad"
+              @load="badgeLoaded = true"
               @error="onBadgeError"
             />
           </view>
@@ -315,7 +315,8 @@ const giftRibbonColor = computed(() => (props.theme === "light" ? "#6B4E16" : "#
 
 // Track badge decode / error per session so orbits never appear before the badge, and failed loads never hang.
 const badgeFailed = ref(false);
-let readyEmittedFor = -1;
+const badgeLoaded = ref(false);
+let reported = false;
 let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
 function clearFallbackTimer() {
@@ -325,57 +326,21 @@ function clearFallbackTimer() {
   }
 }
 
-function reportReady(session: number) {
-  if (session !== props.session || readyEmittedFor === session) return;
-  readyEmittedFor = session;
+// The parent keys this component by session. A timeout removes the image for this entire opening.
+function receiveBadgeReady(session: number, decoded = true) {
+  if (session !== props.session || reported) return;
+  badgeFailed.value = !decoded;
+  reported = true;
   clearFallbackTimer();
   emit("badge-ready", session);
 }
 
-watch(
-  () => [props.session, props.notice.eventKey] as const,
-  ([session]) => {
-    badgeFailed.value = false;
-    clearFallbackTimer();
-    if (!visual.value.badgeKey) {
-      reportReady(session);
-      return;
-    }
-    // Safety ceiling: if an image stalls or silently fails to fire load/error, show dialog anyway.
-    fallbackTimer = setTimeout(() => reportReady(session), 1500);
-  },
-  { immediate: true },
-);
-
-watch(
-  () => props.theme,
-  () => {
-    badgeFailed.value = false;
-  },
-);
-
-function onBadgeLoad() {
-  const session = props.session;
-  // On H5/WebView, wait one micro-decode when possible so the bitmap is decoded before entrance.
-  if (typeof document !== "undefined") {
-    const img = document.getElementById(hostId)?.querySelector<HTMLImageElement>(".ind-crest-img img")
-      ?? document.getElementById(hostId)?.querySelector<HTMLImageElement>("img.ind-crest-img");
-    if (img && typeof img.decode === "function" && img.naturalWidth > 0) {
-      void img.decode().catch(() => undefined).finally(() => reportReady(session));
-      return;
-    }
-  }
-  reportReady(session);
-}
-
 function onBadgeError() {
-  badgeFailed.value = true;
-  reportReady(props.session);
+  receiveBadgeReady(props.session, false);
 }
 
-function receiveBadgeReady(session: number) {
-  reportReady(session);
-}
+if (badgeSrc.value) fallbackTimer = setTimeout(onBadgeError, 1500);
+else receiveBadgeReady(props.session);
 
 // Smooth height expansion when advisor info arrives after the card is already visible.
 const advisorRevealed = ref(!!props.advisor);
@@ -436,6 +401,7 @@ const viewConfig = computed<NoticeViewConfig>(() => ({
   note: props.notice.note,
   hasAdvisor: !!props.advisor,
   active: props.active,
+  badgeLoaded: badgeLoaded.value,
   ready: props.ready,
   session: props.session,
   backgrounded: props.backgrounded,
@@ -445,10 +411,10 @@ const viewConfig = computed<NoticeViewConfig>(() => ({
 defineOptions({
   methods: {
     onViewBadgeReady(
-      this: { $: { exposed: { receiveBadgeReady(session: number): void } | null } },
-      session: number,
+      this: { $: { exposed: { receiveBadgeReady(session: number, decoded: boolean): void } | null } },
+      result: { session: number; decoded: boolean },
     ) {
-      this.$.exposed?.receiveBadgeReady(session);
+      this.$.exposed?.receiveBadgeReady(result.session, result.decoded);
     },
   },
 });

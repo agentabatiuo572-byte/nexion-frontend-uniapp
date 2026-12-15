@@ -90,7 +90,8 @@ import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { toast } from "@/store/ui";
 import { fmt } from '@/i18n/format';
-import { computed,nextTick,onBeforeUnmount,onMounted,ref,watch } from 'vue';
+import { computed,inject,nextTick,onBeforeUnmount,onMounted,ref,watch } from 'vue';
+import { importantNoticeVisibleKey } from '@/composables/use-important-notice-dialog';
 import { onHide,onShow } from '@/composables/use-tab-page-lifecycle';
 import { apiRuntimeConfig,promotionApi,remoteApiEnabled,sessionVault } from '@/api/runtime';
 import type { PublicPromotion } from '@/api/promotion-contracts';
@@ -190,9 +191,10 @@ function buyerFigure(activity:EntryPromotion,rule:RewardRule){const live=liveAct
 function keepUnits(text:string){return text.replace(/ × (?=\d)/g,'\u00A0×\u00A0').replace(/(\d) (?=\S)/g,'$1\u00A0');}
 function cycleOffer(delta:number){if(items.value.length)activeIndex.value=(activeIndex.value+delta+items.value.length)%items.value.length;}
 // Home offers rotate on their own; any change of offer (auto or tapped) restarts the countdown.
+const noticeVisible=inject(importantNoticeVisibleKey,null);
 let autoplayTimer:ReturnType<typeof setInterval>|null=null;
 function stopAutoplay(){if(autoplayTimer!==null){clearInterval(autoplayTimer);autoplayTimer=null;}}
-function startAutoplay(){stopAutoplay();if(props.mode==='home'&&props.active&&visible&&items.value.length>1&&!termsActivity.value)autoplayTimer=setInterval(()=>cycleOffer(1),5000);}
+function startAutoplay(){stopAutoplay();if(props.mode==='home'&&props.active&&visible&&items.value.length>1&&!termsActivity.value&&!noticeVisible?.value)autoplayTimer=setInterval(()=>cycleOffer(1),5000);}
 const termsRules=computed(()=>termsActivity.value?promotionTermsRules(termsActivity.value,t.value.promotion,id=>landingProductName(termsActivity.value!,id,locale.code),locale.code):[]);
 const termsText=computed(()=>termsActivity.value?promotionTermsText(termsActivity.value,t.value.promotion,locale.code):'');
 // Purchase gift, first purchase and repurchase have a landing page; other offers keep the store filter.
@@ -265,7 +267,7 @@ watch([()=>app.accountKey,()=>app.accountBindingEpoch,()=>locale.code,()=>apiRun
 },{flush:'sync'});
 watch(()=>props.activities,(next,previous)=>{if(visible&&(next!==undefined||previous!==undefined))void load(true,true);},{immediate:true});
 watch(()=>theme.resolved,()=>{imageRefresh.value++;loadedBanners.value.clear();});
-watch([()=>items.value.length,()=>props.active,termsActivity,activeIndex],startAutoplay);
+watch([()=>items.value.length,()=>props.active,termsActivity,activeIndex,()=>noticeVisible?.value],startAutoplay);
 onMounted(()=>{void load(true,true);startAutoplay();});onShow(()=>{visible=true;void load(true,true);startAutoplay();});
 onHide(()=>{visible=false;fence.invalidate();pendingTicket=null;termsActivity.value=null;stopAutoplay();});
 onBeforeUnmount(()=>{visible=false;stopAutoplay();fence.invalidate();clear();});

@@ -98,9 +98,8 @@
   justify-content: center;
   padding: var(--ind-scrim-pt) var(--ind-scrim-px) var(--ind-scrim-pb);
   box-sizing: border-box;
-  background:
-    radial-gradient(ellipse 300px 280px at 50% 28%, color-mix(in srgb, var(--ind-accent) 8.5%, transparent), transparent 72%),
-    rgba(4, 6, 5, 0.64);
+  background-color: rgba(4, 6, 5, 0.64);
+  background-image: radial-gradient(ellipse 300px 280px at 50% 28%, color-mix(in srgb, var(--ind-accent) 8.5%, transparent), transparent 72%);
   backdrop-filter: blur(8px) saturate(125%);
   -webkit-backdrop-filter: blur(8px) saturate(125%);
   opacity: 0;
@@ -110,9 +109,8 @@
 }
 
 .ind-scrim--light {
-  background:
-    radial-gradient(ellipse 320px 280px at 50% 28%, color-mix(in srgb, var(--ind-accent-light) 9%, transparent), transparent 70%),
-    rgba(16, 24, 19, 0.26);
+  background-color: rgba(16, 24, 19, 0.26);
+  background-image: radial-gradient(ellipse 320px 280px at 50% 28%, color-mix(in srgb, var(--ind-accent-light) 9%, transparent), transparent 70%);
 }
 
 .ind-scrim--funds {
@@ -121,6 +119,10 @@
 
 .ind-scrim--light.ind-scrim--funds {
   background: rgba(16, 22, 19, 0.28);
+}
+
+.ind-scrim--hidden {
+  visibility: hidden;
 }
 
 .ind-scrim--ready {

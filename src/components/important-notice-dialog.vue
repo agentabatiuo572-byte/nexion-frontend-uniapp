@@ -13,6 +13,7 @@
       'ind-scrim--funds': visual.category === 'funds',
       'ind-scrim--ready': ready && !leaving,
       'ind-scrim--leaving': leaving,
+      'ind-scrim--hidden': !ready || !active,
     }"
     :data-tier="visual.tier || undefined"
     :data-level="viewLevel || undefined"
@@ -28,18 +29,19 @@
       :aria-label="view.title"
     >
       <ImportantNoticeCard
+        :key="session"
         :notice="view"
         :advisor="viewAdvisor"
         :theme="resolvedTheme"
         :reward-note="copy.rewardNote"
         :advisor-role-label="copy.advisor"
         :busy="busy"
-        :active="open && !leaving"
+        :active="!leaving"
         :ready="ready"
         :session="session"
         :backgrounded="backgrounded"
         :title-id="titleId"
-        :act="act"
+        :act="onAct"
         :avatar-failed="avatarFailed"
         @card-tap="onCardTap"
         @badge-ready="onBadgeReady"
@@ -48,7 +50,7 @@
         class="ind-dismiss"
         role="button"
         tabindex="0"
-        @click.stop="dismiss"
+        @click.stop="onDismiss"
       >
         <text class="ind-dismiss__label">{{ copy.later }}</text>
       </view>
@@ -68,7 +70,8 @@ import { noticeCssVars, resolveNoticeVisual } from "@/lib/important-notice-theme
 import { useTheme } from "@/store/theme";
 
 const props = defineProps<{ active: boolean }>();
-const { open, notice, level, advisor, avatarFailed, copy, busy, act, dismiss } = useImportantNoticeDialog(() => props.active);
+const emit = defineEmits<{ (event: "visibility-change", visible: boolean): void }>();
+const { snapshot, notice, shown, level, advisor, avatarFailed, copy, busy, act, dismiss } = useImportantNoticeDialog(() => props.active);
 const theme = useTheme();
 const resolvedTheme = computed(() => theme.resolved);
 
@@ -95,18 +98,31 @@ function cancelReadyFrame() {
   }
 }
 
-watch(open, (isOpen) => {
+const open = computed(() => ready.value && !!notice.value && notice.value === view.value);
+
+watch(open, (visible, _, onCleanup) => {
+  if (!visible) return;
+  emit("visibility-change", true);
+  onCleanup(() => emit("visibility-change", false));
+});
+
+watch([notice, snapshot], ([next, current]) => {
+  // A hidden host keeps the mounted snapshot and its frozen frame until actual dismissal.
+  if (current && current === view.value && ready.value) {
+    if (!next) markBackgrounded();
+    return;
+  }
   clearTimeout(leaveTimer);
   cancelReadyFrame();
-  if (isOpen && notice.value) {
+  if (next) {
     leaving.value = false;
     backgrounded.value = false;
     ready.value = false;
     session.value += 1;
-    view.value = notice.value;
+    view.value = next;
     viewLevel.value = level.value;
     viewAdvisor.value = advisor.value;
-  } else if (view.value) {
+  } else if (view.value && ready.value && props.active) {
     leaving.value = true;
     leaveTimer = setTimeout(() => {
       view.value = null;
@@ -115,27 +131,19 @@ watch(open, (isOpen) => {
       leaving.value = false;
       ready.value = false;
     }, LEAVE_MS);
+  } else {
+    view.value = null;
+    viewAdvisor.value = null;
+    ready.value = false;
   }
 }, { immediate: true });
 
-watch(notice, (next, prev) => {
-  if (!open.value || !next) return;
-  view.value = next;
-  viewLevel.value = level.value;
-  if (prev && next.noticeNo !== prev.noticeNo) {
-    cancelReadyFrame();
-    backgrounded.value = false;
-    ready.value = false;
-    session.value += 1;
-  }
-});
-
 watch(advisor, (next) => {
-  if (open.value) viewAdvisor.value = next;
+  if (notice.value) viewAdvisor.value = next;
 });
 
 function markBackgrounded() {
-  if (open.value) backgrounded.value = true;
+  if (ready.value) backgrounded.value = true;
 }
 
 onHide(markBackgrounded);
@@ -149,20 +157,26 @@ onScopeDispose(() => {
 });
 
 function onBadgeReady(forSession: number) {
-  if (forSession !== session.value || !open.value || ready.value) return;
-  cancelReadyFrame();
-  if (typeof requestAnimationFrame === "function") {
-    readyFrame = requestAnimationFrame(() => {
-      readyFrame = null;
-      if (forSession === session.value && open.value) ready.value = true;
-    });
-  } else {
-    ready.value = true;
-  }
+  const enter = () => {
+    readyFrame = null;
+    const value = notice.value;
+    if (forSession === session.value && value && value === view.value && !ready.value) {
+      ready.value = shown(value);
+    }
+  };
+  if (typeof requestAnimationFrame === "function") readyFrame = requestAnimationFrame(enter);
+  else enter();
 }
 
 const visual = computed(() => resolveNoticeVisual(view.value?.eventKey ?? "FIRST_PURCHASE"));
 const paletteStyle = computed(() => noticeCssVars(visual.value.palette));
+
+function onAct() {
+  if (open.value) void act();
+}
+function onDismiss() {
+  if (open.value) dismiss();
+}
 
 let insideTap = false;
 function onCardTap() {
