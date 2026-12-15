@@ -133,7 +133,9 @@ export const useImportantNotice = defineStore("importantNotice", () => {
     const language = locale.code;
     if (!current() || !stillHere()) return false;
     const result = await importantNoticeApi.detail(no, serverLanguage(language), signal).catch(() => null);
-    if (signal.aborted || !current() || language !== locale.code || !stillHere() || !result || notice.value) return false;
+    // A tapped row takes over an automatic notice still waiting for its badge; one already on screen stays.
+    if (signal.aborted || !current() || language !== locale.code || !stillHere() || !result
+        || (notice.value && (manual.value || used.value))) return false;
     manual.value = true;
     notice.value = result;
     return true;
