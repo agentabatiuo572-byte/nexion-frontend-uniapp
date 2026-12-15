@@ -38,8 +38,14 @@ export function demoH4EventCommandResponse(url,method,state,headers) {
   if(!commandOperations.includes(operation))reject('EVENT_COMMAND_OPERATION_UNSUPPORTED',422);
   if(!key)reject('IDEMPOTENCY_KEY_REQUIRED',422);
   if(key.length>128)reject('IDEMPOTENCY_KEY_INVALID',422);
-  const receipt=state.h4Events?.commandReceipts?.[eventCommandReceiptKey(owner,eventId,operation,key)];
-  return receipt ? {code:0,message:'OK',data:projectCommandReceipt(receipt)} : {code:404,message:'EVENT_COMMAND_NOT_FOUND',data:{status:'NOT_FOUND'}};
+  const receipts=state.h4Events?.commandReceipts;
+  const receipt=receipts?.[eventCommandReceiptKey(owner,eventId,operation,key)];
+  if(receipt)return {code:0,message:'OK',data:projectCommandReceipt(receipt)};
+  // Join and reminder keys are scoped to the account and operation. Managed claims also scope by event.
+  if(operation!=='claim'&&events.some(([code])=>receipts?.[eventCommandReceiptKey(owner,'demo-'+code,operation,key)])){
+    return {code:0,message:'OK',data:{status:'UNKNOWN'}};
+  }
+  return {code:404,message:'EVENT_COMMAND_NOT_FOUND',data:{status:'NOT_FOUND'}};
 }
 
 // Opt-in at the loopback request boundary so the receipt can be read while the write is in flight.
@@ -150,7 +156,7 @@ function scene(state,now) {
   // spin. They never grant onboarding eligibility or set a projected status.
   const candidates=['joined','claimable','claimed'].includes(mode)
     ? joinedPresetEvents : mode==='mixed'?['invite']:[];
-  const spins=mode==='ended'&&state.wheelState==='open'?[{result:wheelAward(now-2*day,'DAILY',[],true),at:now-2*day,historyOnly:true}]:[];
+  const spins=mode==='ended'&&state.wheelState==='open'?[{owner:presetOwner(state),result:wheelAward(now-2*day,'DAILY',[],true),at:now-2*day,historyOnly:true}]:[];
   const record=state.h4Events={at:now,joinedByOwner:{},spins,remindersByOwner:{},claimsByOwner:{}};
   const joined=candidates.filter(code=>eventWindow(code,state,now).state!=='upcoming');
   if(joined.length)record.joinedByOwner[presetOwner(state)]=joined;
@@ -161,6 +167,7 @@ const claimsForOwner=(record,owner)=>owner ? record?.claimsByOwner?.[owner] : un
 // Joins and reminders belong to the signed-in account, as claims and receipts do. Presets and older saved scenes,
 // which kept one list for everyone, belong to the account the preview has selected.
 const presetOwner=state=>previewSelectedAccountId(state)??demoAccountId;
+export const demoH4Spins=(state,owner)=>owner ? (state.h4Events?.spins??[]).filter(spin=>spin.owner===owner) : [];
 const joinedFor=(record,owner)=>owner ? record?.joinedByOwner?.[owner]??[] : [];
 const remindersFor=(record,owner)=>owner ? record?.remindersByOwner?.[owner]??[] : [];
 const addFor=(byOwner,owner,code)=>{const list=byOwner[owner]??=[];if(!list.includes(code))list.push(code);};
@@ -203,6 +210,10 @@ export function initializeDemoH4State(state,now=Date.now()) {
   // An open legacy scene saved no start time. Its dated spins still anchor
   // that window, but a scheduled wheel has a start and cannot award earlier.
   const scheduledWheelStart=state.eventState==='upcoming'?eventWindow('spin',state,now).startsAt:null;
+  const owner=presetOwner(state);
+  for(const spin of record.spins)spin.owner??=owner;
+  for(const row of state.walletMovements??[])if(row.bizType==='WHEEL_REWARD')row.wheelOwner??=owner;
+  for(const claim of state.milestoneClaimReceipts??[])if(claim.result?.rewardType==='SPIN')claim.wheelOwner??=owner;
   for(const {awardedAt,...result} of state.spinHistory??[]){
     // A bare "spun" flag has no day. Only a dated record for this wheel
     // establishes participation or consumes a daily opportunity.
@@ -213,7 +224,7 @@ export function initializeDemoH4State(state,now=Date.now()) {
         ||record.spins.some(spin=>spin.result.spinId===result.spinId))continue;
     const awardedAtMs=Date.parse(awardedAt),at=Number.isFinite(awardedAtMs)?awardedAtMs:spinDay;
     if(scheduledWheelStart!==null&&at<scheduledWheelStart)continue;
-    record.spins.push({result,at,historyOnly:true});
+    record.spins.push({owner,result,at,historyOnly:true});
   }
   record.spins.sort((left,right)=>right.at-left.at);
   for(const key of ['eventStatuses','reminders','spun','spinHistory'])delete state[key];
@@ -387,7 +398,7 @@ function rewardSummary(rules,locale) {
 function project(entry,locale,state,now,owner) {
   const [code,kind,zh,en,vi,href]=entry,record=scene(state,now),rules=rulesByCode[code];
   const window=eventWindow(code,state,now),wheel=kind==='wheel',trackable=['referral','onboarding','regional'].includes(kind);
-  const ongoing=window.state==='ongoing',started=window.state!=='upcoming',spun=wheel&&record.spins.length>0;
+  const ongoing=window.state==='ongoing',started=window.state!=='upcoming',spun=wheel&&demoH4Spins(state,owner).length>0;
   const {createdAt,rank}=demoH4Account(state);
   const inWindow=now-createdAt<rules.windowDays*day;
   let progressValue=spun?1:0,targetValue=1,qualified=false;
@@ -452,14 +463,14 @@ export function seedDemoH4Gift(state,now,freeSlots,products) {
   }
 }
 
-export function demoH4Credits(state,now) {
+export function demoH4Credits(state,now,owner=previewSelectedAccountId(state)) {
   if(state.dataState==='empty'||state.eventState==='empty')return [];
   const record=scene(state,now);
   const welcome=claimsForOwner(record,previewSelectedAccountId(state))?.welcome;
   return [
     ...(welcome?[{id:'DEMO-WELCOME',type:'EVENT_REWARD',status:'SUCCESS',amount:welcome.result.rewardAmount,at:welcome.at}]:[]),
-    ...record.spins.filter(({historyOnly,result})=>!historyOnly&&result.rewardType!=='COUPON').map(({result,at,includedInBalance})=>({
-      id:result.spinId,type:'WHEEL_REWARD',status:'POSTED',asset:result.rewardType,amount:result.rewardAmount,at,includedInBalance,
+    ...demoH4Spins(state,owner).filter(({historyOnly,result})=>!historyOnly&&result.rewardType!=='COUPON').map(({result,at,includedInBalance})=>({
+      id:result.spinId,type:'WHEEL_REWARD',wheelOwner:owner,status:'POSTED',asset:result.rewardType,amount:result.rewardAmount,at,includedInBalance,
     })),
   ].sort((a,b)=>a.at-b.at);
 }
@@ -476,14 +487,15 @@ export function demoH4EventResponse(url,locale,state,request,now,{fleet,promotio
   const entry=route&&events.find(([code])=>'demo-'+code===route[1]);
   const action=route?.[2],wheel=entry?.[1]==='wheel';
   const wheelClosed=state.wheelState!=='open';
-  if(action?.startsWith('spin')&&(!wheel||empty||wheelClosed))reject('WHEEL_EVENT_NOT_OPEN');
-  if(!list&&(!entry||empty||wheel&&wheelClosed))reject('EVENT_NOT_FOUND',404);
+  const spinRequest=action==='spin'||action==='spin/state';
+  if(spinRequest&&(!wheel||empty))reject('WHEEL_EVENT_NOT_OPEN');
+  if(!list&&(!entry||empty||wheel&&wheelClosed&&!spinRequest))reject('EVENT_NOT_FOUND',404);
   if(empty)return {events:[],serverTimeUtc:date(now),source:'nx_event + nx_user_event'};
   const read=action==='detail'||action==='spin/state';
   if(!list&&request.method()!==(read?'GET':'POST'))reject('METHOD_NOT_ALLOWED',405);
   const headers=request.headers?.()??{};
   const owner=request.delayedEvent?.owner??previewAccountId(state,headers);
-  if(commandOperations.includes(action)&&!owner)reject('AUTH_REQUIRED',401);
+  if((commandOperations.includes(action)||spinRequest)&&!owner)reject('AUTH_REQUIRED',401);
   const commandKey=readCommandKey(headers);
   if(action==='claim'||action==='spin'){
     if(!commandKey)reject('IDEMPOTENCY_KEY_REQUIRED',422);
@@ -537,23 +549,26 @@ export function demoH4EventResponse(url,locale,state,request,now,{fleet,promotio
     return award(state,code,now,owner,commandKey);
   });
   const serverDate=date(now).slice(0,10),nextResetAtUtc=date(Date.parse(serverDate)+day);
-  const freeAvailable=ongoing&&!record.spins.some(({result})=>result.spinDate===serverDate&&result.sourceType==='DAILY');
-  const bonusTickets=ongoing?Math.max(0,spinTickets-record.spins.filter(({result})=>result.sourceType==='BONUS').length):0;
-  if(action==='spin/state'){
-    if(event.state==='upcoming')reject('WHEEL_EVENT_NOT_OPEN');
-    return {eventCode:id,eventId:id,ended:!ongoing,serverDate,nextResetAtUtc,freeAvailable,bonusTickets,
-      availableSpins:Number(freeAvailable)+bonusTickets,segments:ongoing?wheelSegments:[],
-      history:record.spins.slice(0,20).map(({result,at})=>({...result,awardedAt:date(at)})),
-      source:'nx_growth_wheel_tier + nx_growth_spin_ticket + nx_growth_wheel_spin',sourceEnvironment:'PRODUCTION'};
-  }
-  const previous=commandKey&&record.spins.find(spin=>spin.key===commandKey);
+  const spins=demoH4Spins(state,owner);
+  const previous=action==='spin'&&spins.find(spin=>spin.key===commandKey);
   if(previous){
     if(previous.result.spinDate!==serverDate)reject('IDEMPOTENCY_KEY_CONFLICT');
     return previous.result;
   }
+  if(wheelClosed)reject('WHEEL_EVENT_NOT_OPEN');
+  const freeAvailable=ongoing&&!spins.some(({result})=>result.spinDate===serverDate&&result.sourceType==='DAILY');
+  const bonusTickets=ongoing?Math.max(0,spinTickets-spins.filter(({result})=>result.sourceType==='BONUS').length):0;
+  if(action==='spin/state'){
+    if(event.state==='upcoming')reject('WHEEL_EVENT_NOT_OPEN');
+    return {eventCode:id,eventId:id,ended:!ongoing,serverDate,nextResetAtUtc,freeAvailable,bonusTickets,
+      availableSpins:Number(freeAvailable)+bonusTickets,segments:ongoing?wheelSegments:[],
+      history:spins.slice(0,20).map(({result,at})=>({...result,awardedAt:date(at)})),
+      source:'nx_growth_wheel_tier + nx_growth_spin_ticket + nx_growth_wheel_spin',sourceEnvironment:'PRODUCTION'};
+  }
   if(!ongoing)reject('WHEEL_EVENT_NOT_OPEN');
   if(!freeAvailable&&!bonusTickets)reject('WHEEL_DAILY_LIMIT_REACHED');
+  // Prize inventory and the daily outflow cap are shared across all accounts.
   const result=wheelAward(now,freeAvailable?'DAILY':'BONUS',record.spins);
-  record.spins.unshift({key:commandKey,result,at:now});
+  record.spins.unshift({owner,key:commandKey,result,at:now});
   return result;
 }
