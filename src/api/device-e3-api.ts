@@ -54,8 +54,6 @@ export interface GiftTrialEnd {
   reason: "USER_STOPPED" | "EXPIRED";
 }
 
-export type GiftTrialStopReceipt = GiftTrialEnd & { reason: "USER_STOPPED" };
-
 /** Owner reads have no fleet runtime, earnings or assignment facts. */
 export type OwnedGiftTrial = GiftTrialFields & {
   source: typeof GIFT_TRIAL_SOURCE;
@@ -259,7 +257,7 @@ export interface DeviceE3Api {
   fleet(): Promise<CanonicalE3Fleet>;
   /** Only HTTP 404 resolves to null. Other read failures reject. */
   giftTrial(deviceId: string): Promise<OwnedGiftTrial | null>;
-  stopGiftTrial(deviceId: string, expectedVersion: number, idempotencyKey: string): Promise<GiftTrialStopReceipt>;
+  stopGiftTrial(deviceId: string, expectedVersion: number, idempotencyKey: string): Promise<GiftTrialEnd>;
   fleetReadCooldownUntil(): number | undefined;
   tradeinConfig(): Promise<CanonicalTradeinConfig>;
   eligibility(targetProductNo: string): Promise<CanonicalTradeinEligibility>;
@@ -872,15 +870,13 @@ export function createDeviceE3Api(client: ApiClient, mode: ApiEnvironment = "pro
     async stopGiftTrial(deviceId, expectedVersion, idempotencyKey) {
       const key = idempotencyKey.trim();
       if (!key) throw new ApiError({ kind: "configuration", message: "IDEMPOTENCY_KEY_REQUIRED" });
-      const receipt = trialEnd(record(await client.request<unknown>({
+      return trialEnd(record(await client.request<unknown>({
         method: "POST",
         path: `/api/device/${trialDeviceId(deviceId)}/deactivate`,
         body: { expectedVersion: integer(expectedVersion) },
         idempotencyKey: key,
         retryAfterAuth: "refresh-only",
       })), deviceId);
-      if (receipt.reason !== "USER_STOPPED") return invalid("GIFT_TRIAL_STOP_RESPONSE_INVALID");
-      return { ...receipt, reason: receipt.reason };
     },
     fleetReadCooldownUntil() {
       return client.readCooldownUntil?.(FLEET_PATH);

@@ -325,9 +325,13 @@ watch(
   { immediate: true },
 );
 
+function isOwnerSnapshot(detail: NonNullable<typeof ownedGiftTrial.value>): detail is OwnedGiftTrial {
+  return "source" in detail;
+}
+
 const endedOwnedTrial = computed<OwnedGiftTrial | null>(() => {
   const detail = ownedGiftTrial.value;
-  return detail && detail.state === "ENDED" && "source" in detail ? detail : null;
+  return detail && detail.state === "ENDED" && isOwnerSnapshot(detail) ? detail : null;
 });
 const endedProductName = computed(() => endedOwnedTrial.value?.productName ?? sameDeviceMeta.value?.name ?? null);
 const endedProductNo = computed(() => endedOwnedTrial.value?.productNo ?? sameDeviceMeta.value?.productNo ?? null);
@@ -392,7 +396,7 @@ async function readOwner() {
 
 // A successful stop only returns the terminal facts. Fetch the current product offer separately.
 watch(ownedGiftTrial, (detail, previous) => {
-  if (detail?.state === "ENDED" && !("source" in detail)) void readOwner();
+  if (detail?.state === "ENDED" && !isOwnerSnapshot(detail)) void readOwner();
   // An expiry read can also clear an owner-only snapshot on HTTP 404.
   if (previous && !detail && !device.value && fleetReadStatus.value === "ready") ownerReadStatus.value = "not-found";
 });

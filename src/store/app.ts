@@ -69,7 +69,7 @@ import type { AppHomeOverview } from "@/api/app-home-api";
 import type { ApiRuntimeConfig } from "@/api/runtime-config";
 import { toCanonicalWithdrawal, type WithdrawalQuote } from "@/api/withdrawal-api";
 import { isCanonicalDeviceActiveLifecycle, type CanonicalE3Device, type DeviceRestrictedFeature,
-  type GiftTrialStopReceipt, type OwnedGiftTrial } from "@/api/device-e3-api";
+  type GiftTrialEnd, type OwnedGiftTrial } from "@/api/device-e3-api";
 import type { CanonicalTaskAssignment, CanonicalTaskAssignments } from "@/api/task-assignment-api";
 import { ApiError, asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal, isSettledRejection } from "@/api/errors";
 import { READ_RECOVERY_DELAYS_MS, isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline, paymentAccessForReadFailure, paymentAccessReady, type PaymentAccess } from "@/lib/remote-read-failure";
@@ -796,7 +796,7 @@ export const useApp = defineStore("app", () => {
     confirmedWhileMissing: boolean;
     checkingExpiry: boolean;
   }>());
-  const giftTrialDetails = shallowReactive(new Map<string, OwnedGiftTrial | GiftTrialStopReceipt>());
+  const giftTrialDetails = shallowReactive(new Map<string, OwnedGiftTrial | GiftTrialEnd>());
   const giftTrialReads = new Map<string, Promise<OwnedGiftTrial | null>>();
   const fleetClock = shallowRef<{ serverNow: number; receivedAt: number }>();
   let giftTrialTimer: ReturnType<typeof setTimeout> | undefined;
@@ -914,7 +914,7 @@ export const useApp = defineStore("app", () => {
     return currentId === id;
   }
 
-  function resolveGiftTrial(id: string, result: OwnedGiftTrial | GiftTrialStopReceipt) {
+  function resolveGiftTrial(id: string, result: OwnedGiftTrial | GiftTrialEnd) {
     const stop = giftTrialStops.get(id);
     const row = devices.value.find(device => device.id === id && isGiftTrialDevice(device));
     const alreadyEnded = giftTrialDetail(id)?.state === "ENDED";
@@ -983,7 +983,7 @@ export const useApp = defineStore("app", () => {
     const stop: GiftTrialStop = { status: "submitting", version, notify };
     giftTrialStops.set(id, stop);
     giftTrialReads.delete(id);
-    let receipt: GiftTrialStopReceipt;
+    let receipt: GiftTrialEnd;
     let key: string | undefined;
     try {
       key = acquireDeviceCommandKey(accountKey.value, "deactivate", id, version);
@@ -991,7 +991,9 @@ export const useApp = defineStore("app", () => {
     } catch (cause) {
       if (giftTrialStops.get(id) !== stop) return;
       const refusal = cause instanceof ApiError && cause.status === 409
-        && cause.message !== "HTTP_409" && !!cause.message.trim();
+        && cause.message !== "HTTP_409" && !!cause.message.trim()
+        && cause.message !== "IDEMPOTENCY_REQUEST_IN_PROGRESS"
+        && cause.message !== "IDEMPOTENCY_RESULT_UNKNOWN";
       if (!key || refusal || isSettledRejection(cause)) {
         giftTrialStops.delete(id);
         if (key) finishDeviceCommand(accountKey.value, "deactivate", id, version);
