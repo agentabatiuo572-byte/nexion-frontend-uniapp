@@ -11,9 +11,9 @@ export function useImportantNoticeDialog(active: () => boolean) {
   const notice = computed(() => active() ? store.notice : null);
   const open = computed(() => !!notice.value);
   const level = computed(() => notice.value?.eventKey.match(/^VRANK_(V[1-8])$/)?.[1] ?? null);
-  const card = shallowRef<{ name: string; avatar: AdvisorAvatar } | null>(null);
+  const card = shallowRef<{ name: string; nameless: boolean; avatar: AdvisorAvatar } | null>(null);
   const avatars = useAdvisorAvatars(() => [card.value?.avatar ?? null], active);
-  const advisor = computed(() => card.value && { name: card.value.name, avatarSrc: avatars.source(card.value.avatar) });
+  const advisor = computed(() => card.value && { name: card.value.name, nameless: card.value.nameless, avatarSrc: avatars.source(card.value.avatar) });
   const avatarFailed = () => avatars.reject(card.value?.avatar ?? null);
 
   watch(notice, async value => {
@@ -26,8 +26,10 @@ export function useImportantNoticeDialog(active: () => boolean) {
     const assignment = await useConversations().refreshAdvisor();
     if (value !== notice.value || assignment?.assignmentState !== "ASSIGNED" || assignment.currentAdvisorId !== value.advisorId) return;
     const name = assignment.currentAdvisorName?.trim();
+    const named = !!name && (locale.code === "zh" || !/\p{Script=Han}/u.test(name));
     card.value = {
-      name: name && (locale.code === "zh" || !/\p{Script=Han}/u.test(name)) ? name : store.copy.advisor,
+      name: named ? name : store.copy.advisor,
+      nameless: !named,
       avatar: { adminId: value.advisorId, revision: assignment.currentAdvisorAvatar },
     };
   }, { immediate: true, flush: "post" });
