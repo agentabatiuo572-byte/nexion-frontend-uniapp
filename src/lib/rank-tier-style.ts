@@ -20,7 +20,7 @@ export interface RankTierStyle {
   identityHeight: number;
   /** 徽章上方留白（纹样半径），7.5；不含卡片内边距 20。 */
   identityTop: number;
-  /** 焦点卡整体底色色相（.nx-tint 的 --nx-tint）；V7、V8 不用底色卡（舞台／黑金卡）。 */
+  /** 焦点卡整体底色色相（.nx-tint 的 --nx-tint），取徽章色相；V6 用中性底（紫晶不铺卡底，避开 UVT 紫）；V7、V8 不用底色卡（舞台／黑金卡）。 */
   hue: ThemePair | null;
   /** 光晕色相占比（%），直径为徽章画布的 1.6 倍；null 为无光晕或由舞台／卡面自带。 */
   halo: { dark: number; light: number } | null;
@@ -47,16 +47,16 @@ export const RANK_TIER_STYLES: readonly RankTierStyle[] = [
     numberFill: { dark: [INK], light: [INK] }, accent: null, select: steelSelect, loops: [] },
   { v: 1, segment: "steel", canvas: 128, canvas360: 128, identityHeight: 214, identityTop: 24, hue: brandPair, halo: null, pattern: null,
     numberFill: { dark: [BRAND], light: [BRAND] }, accent: brandPair, select: steelSelect, loops: [] },
-  { v: 2, segment: "steel", canvas: 128, canvas360: 128, identityHeight: 214, identityTop: 24, hue: brandPair, halo: { dark: 18, light: 12 }, pattern: null,
-    numberFill: { dark: [BRAND], light: [BRAND] }, accent: brandPair, select: steelSelect, loops: [] },
-  { v: 3, segment: "crystal", canvas: 136, canvas360: 136, identityHeight: 238, identityTop: 40, hue: { dark: "#2DD4BF", light: "#0CC4D6" }, halo: { dark: 22, light: 14 }, pattern: "rings",
-    numberFill: { dark: ["#C9FFF6 10%", "#2DD4BF 100%"], light: ["#0B8A95 10%", "#06616A 100%"] }, accent: { dark: "#2DD4BF", light: "#0B7F8A" }, select: crystalSelect, loops: [] },
-  { v: 4, segment: "crystal", canvas: 136, canvas360: 136, identityHeight: 238, identityTop: 40, hue: { dark: "#4FA8FF", light: "#1E7BE8" }, halo: { dark: 24, light: 15 }, pattern: "rings",
-    numberFill: { dark: ["#DCEEFF 10%", "#4FA8FF 100%"], light: ["#1E6FD0 10%", "#0E3F80 100%"] }, accent: { dark: "#4FA8FF", light: "#175FB5" }, select: crystalSelect, loops: [] },
-  { v: 5, segment: "metal", canvas: 144, canvas360: 144, identityHeight: 250, identityTop: 44, hue: { dark: "#FF7A3D", light: "#FF5A1F" }, halo: { dark: 26, light: 16 }, pattern: "lattice",
-    numberFill: { dark: ["#FFD9C4 10%", "#FF7A3D 100%"], light: ["#C2410C 10%", "#7A2000 100%"] }, accent: { dark: "#FF7A3D", light: "#B42F00" }, select: metalSelect, loops: [] },
-  { v: 6, segment: "metal", canvas: 144, canvas360: 144, identityHeight: 250, identityTop: 44, hue: { dark: "#F2A27E", light: "#C9714B" }, halo: { dark: 30, light: 18 }, pattern: "lattice-sparkles",
-    numberFill: { dark: ["#FFE6DA 10%", "#E8A07E 100%"], light: ["#A5573A 10%", "#6E3320 100%"] }, accent: { dark: "#F2A27E", light: "#9A4A2E" }, select: metalSelect, loops: [] },
+  { v: 2, segment: "steel", canvas: 128, canvas360: 128, identityHeight: 214, identityTop: 24, hue: { dark: "#38F2D0", light: "#0BA5C0" }, halo: { dark: 18, light: 12 }, pattern: null,
+    numberFill: { dark: ["#FFFFFF 8%", "#B2FFF0 52%", "#24D8BE 100%"], light: ["#09181D 10%", "#11414D 62%", "#0E7490 100%"] }, accent: { dark: "#38F2D0", light: "#0E7490" }, select: steelSelect, loops: [] },
+  { v: 3, segment: "crystal", canvas: 136, canvas360: 136, identityHeight: 238, identityTop: 40, hue: { dark: "#28F088", light: "#10B981" }, halo: { dark: 22, light: 14 }, pattern: "rings",
+    numberFill: { dark: ["#F6FFF8 8%", "#98FFC8 52%", "#1AD978 100%"], light: ["#071A12 10%", "#0E4932 62%", "#059669 100%"] }, accent: { dark: "#28F088", light: "#047857" }, select: crystalSelect, loops: [] },
+  { v: 4, segment: "crystal", canvas: 136, canvas360: 136, identityHeight: 238, identityTop: 40, hue: { dark: "#FFD466", light: "#D99A1E" }, halo: { dark: 24, light: 15 }, pattern: "rings",
+    numberFill: { dark: ["#FFFDF5 8%", "#FFE8A3 52%", "#E5A92E 100%"], light: ["#241804 10%", "#5C3D06 60%", "#A16C08 100%"] }, accent: { dark: "#FFD466", light: "#9A6700" }, select: crystalSelect, loops: [] },
+  { v: 5, segment: "metal", canvas: 144, canvas360: 144, identityHeight: 250, identityTop: 44, hue: { dark: "#FFA882", light: "#E0704C" }, halo: { dark: 26, light: 16 }, pattern: "lattice",
+    numberFill: { dark: ["#FFF7F4 8%", "#FFCBB4 52%", "#E67E56 100%"], light: ["#28100A 10%", "#6A2A1A 60%", "#B44A2C 100%"] }, accent: { dark: "#FFA882", light: "#B44A2C" }, select: metalSelect, loops: [] },
+  { v: 6, segment: "metal", canvas: 144, canvas360: 144, identityHeight: 250, identityTop: 44, hue: { dark: INK, light: INK }, halo: null, pattern: "lattice-sparkles",
+    numberFill: { dark: ["#FAF5FF 8%", "#DFBFFF 50%", "#9E62F8 100%"], light: ["#180A2E 10%", "#451A8A 62%", "#6D28D9 100%"] }, accent: { dark: "#C894FF", light: "#6D28D9" }, select: metalSelect, loops: [] },
   { v: 7, segment: "galaxy", canvas: 144, canvas360: 144, identityHeight: 318, identityTop: 22, hue: null, halo: null, pattern: "galaxy",
     numberFill: { dark: ["#FFFFFF 10%", "#DCE6F5 50%", "#93A3BF 100%"], light: ["#2B3446 10%", "#4A5873 55%", "#1D2433 100%"] }, accent: { dark: "#C9D6EA", light: "#43506B" },
     select: { peak: 1.16, settle: 1.06, ms: 320, ring: true, sheen: true, burst: "plat" }, loops: ["satellite", "twinkle"] },
@@ -105,9 +105,9 @@ export function rankTierVars(v: number, theme: RankTheme, hidden = false): Recor
 // Lite can be served under /h5-lite/; static images must use the build base.
 const rankStatic = `${import.meta.env.BASE_URL}static/rank`;
 
-/** 徽章成品位图（9 节）：显示尺寸 40px 及以下用 120 版，其余用 432 版；整张画布按显示尺寸放。 */
-export function rankBadgeSrc(v: number, displaySize: number): string {
-  return `${rankStatic}/badges/badge-v${Math.min(8, Math.max(0, Math.trunc(v)))}-${displaySize <= 40 ? 120 : 432}.png`;
+/** 徽章成品位图：按主题取深浅金属色；显示尺寸 40px 及以下用 120 版，其余用 432 版；整张画布按显示尺寸放。 */
+export function rankBadgeSrc(v: number, displaySize: number, theme: RankTheme): string {
+  return `${rankStatic}/badges/badge-v${Math.min(8, Math.max(0, Math.trunc(v)))}-${theme}-${displaySize <= 40 ? 120 : 432}.png`;
 }
 
 const themed = (base: string, ext: string): ThemePair => ({ dark: `${base}-dark${ext}`, light: `${base}-light${ext}` });
