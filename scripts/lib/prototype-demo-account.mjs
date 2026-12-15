@@ -67,6 +67,15 @@ const javaHasText = value => typeof value === 'string'
   && /[^\u0009-\u000d\u001c-\u0020\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]/.test(value);
 const javaTrim = value => value.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '');
 
+// A legacy profile can contain the panel locale. Only use a saved account choice.
+export function demoCatalogLanguage(state, accountId, requested) {
+  const raw = javaHasText(requested) ? requested : state.profileLanguages?.[accountId] ?? 'en';
+  const tag = javaTrim(raw).toLowerCase();
+  if (!/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/.test(tag)) return 'en';
+  const code = tag.split('-')[0];
+  return previewInterfaceLanguages(state.interfaceLanguagesState).includes(code) ? code : 'en';
+}
+
 // One wallet fact for every read used by the account-deletion journey.
 export function accountDeletionWallet(state) {
   if (!state.accountDeletionState || state.accountDeletionState === 'follow') return null;
@@ -236,11 +245,14 @@ export function accountDemo(url, locale, state, request) {
       nicknameChangeAvailableAt: nextChange(nicknameChangedAt), avatarChangeAvailableAt: null };
   }
   if (path === '/api/app/profile/language' && method === 'PUT') {
+    const accountId = previewAccountId(state, request.headers?.() ?? {});
+    if (!accountId) reject('AUTH_REQUIRED', 401);
     const requested = body().language;
     if (!previewInterfaceLanguages().includes(requested)) reject('PROFILE_LANGUAGE_INVALID', 422);
     const language = previewInterfaceLanguages(state.interfaceLanguagesState).includes(requested) ? requested : 'en';
     state.profile ??= { nickname: 'Alex', avatarUrl: new URL('/static/img/demo/profile-woman.jpg', url).href, avatarRevision: 'demo-profile-woman', language: locale, nicknameChangedAt: null };
     state.profile.language = language;
+    (state.profileLanguages ??= {})[accountId] = language;
     return { status: 'UPDATED', language };
   }
 }

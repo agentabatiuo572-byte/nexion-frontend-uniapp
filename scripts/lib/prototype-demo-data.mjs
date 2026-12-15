@@ -23,7 +23,7 @@ import { ambassadorDemo } from './prototype-demo-ambassador.mjs';
 import { supportDemo } from './prototype-demo-support.mjs';
 import { stakingDemo } from './prototype-demo-staking.mjs';
 import { demoEarningBillRefs, demoEarningCredits, demoNotificationPage, demoNotifications, demoReceiptTodayByDevice, demoWithEarningReceiptTasks } from './prototype-demo-notifications.mjs';
-import { accountDemo, accountDeletionWallet } from './prototype-demo-account.mjs';
+import { accountDemo, accountDeletionWallet, demoCatalogLanguage } from './prototype-demo-account.mjs';
 import { demoRegistrationSponsor } from './prototype-demo-auth.mjs';
 import { bankDemo } from './prototype-demo-bank.mjs';
 import { contentOptions, demoHasLongBillRefs } from './prototype-demo-long-content.mjs';
@@ -1338,22 +1338,25 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     overview.earningsLedger=tasks.slice().sort((a,b)=>b.completedAt-a.completedAt).slice(0,15)
       .map(task=>({id:task.taskNo,client:task.client,model:task.simulation?task.taskName:task.model,rewardUsdt:task.amount,
         completedAt:new Date(task.completedAt).toISOString(),synthetic:false}));
-    if(!empty){
-      overview.marketBoard={workloads:[
+    overview.marketBoard={
+      workloads:[
         {code:'IG',name:'SDXL Turbo',unit:null,price:.003,deltaPct:4.2,sparkline:[.4,.5,.42,.55,.6,.7,.72],flagshipDeltaPct:null},
         {code:'LL',name:'Llama 70B',unit:null,price:.0024,deltaPct:18.7,sparkline:[.3,.35,.4,.42,.6,.78,.88],flagshipDeltaPct:null},
         {code:'VG',name:'Video generation',unit:null,price:.1,deltaPct:-1.2,sparkline:[.8,.75,.78,.72,.7,.72,.69],flagshipDeltaPct:null},
         {code:'FT',name:'LoRA fine-tune',unit:null,price:.06,deltaPct:0,sparkline:[.5,.52,.49,.51,.5,.5,.5],flagshipDeltaPct:null},
         {code:'EM',name:'BGE-M3',unit:null,price:.0008,deltaPct:2.1,sparkline:[.4,.45,.4,.5,.52,.55,.57],flagshipDeltaPct:null},
         {code:'SP',name:'Whisper v3',unit:null,price:.0003,deltaPct:-.6,sparkline:[.56,.55,.57,.53,.52,.53,.5],flagshipDeltaPct:null},
-      ],deviceRankings:[
+      ],
+      deviceRankings:[
         ...(state.catalogState==='sku-series'?[previewDefaultTrialSku,demoS1VariantNo]:['stellarbox-pro','stellarbox-s1']).map((productNo,index)=>{
           const {name,dailyEarn,dailyEstimateLowUsdt,dailyEstimateHighUsdt,imageUrl}=previewDeviceProduct(products,productNo);
           const kind=productNo===demoS1VariantNo?'stellarbox-s1':productNo;
           return {rank:index+1,kind,productNo,name,dailyUsdt:dailyEarn,dailyEstimateLowUsdt,dailyEstimateHighUsdt,bestFor:null,imageUrl};
         }),
         {rank:3,kind:'phone',name:null,dailyUsdt:.06,dailyEstimateLowUsdt:null,dailyEstimateHighUsdt:null,bestFor:null},
-      ]};
+      ],
+    };
+    if(!empty){
       const devices=demoFleetFacts(url,locale,state).devices;
       const points=demoTeamNetworkMembers(state,now).reduce((sum,member)=>sum+member.monthComputePoints,0);
       overview.doTheMath=previewDoTheMath(devices,products,product=>demoSkuPurchaseRules(state,product,points,now).eligible);
@@ -1459,11 +1462,15 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   }
   if(pathname==='/auth/users/oauth/provider/available')return ['GOOGLE','APPLE','TELEGRAM'];
   if(pathname==='/api/store/catalog') {
-    const requested=(url.searchParams.get('locale')?.trim()||state.profile?.language||locale).toLowerCase().split(/[-_]/)[0];
-    const language=previewInterfaceLanguages(state.interfaceLanguagesState).includes(requested)?requested:'en';
-    const revision=empty||!products.length?null:new Date(state.previewFactsAt).toISOString().slice(0,19);
-    return {...authority,source:'nx_product',revision,products:empty?[]:products.map(product=>({
-      ...product,tagline:catalogTaglineTranslations[product.id]?.[language]??catalogTaglineFallbacks[product.tagline]?.[language]??product.tagline,
+    // The slow-read preset can outlive the session checked at the HTTP boundary.
+    const accountId=previewAccountId(state,request.headers?.()??{});
+    if(!accountId)throw Object.assign(new Error('AUTH_REQUIRED'),{status:401});
+    const language=demoCatalogLanguage(state,accountId,url.searchParams.get('locale'));
+    const catalog=state.catalogState==='empty'?[]:products;
+    const revision=catalog.length?new Date(state.previewFactsAt).toISOString().slice(0,19):null;
+    return {...authority,source:'nx_product',revision,products:catalog.map(product=>({
+      ...product,purchaseGate:null,
+      tagline:catalogTaglineTranslations[product.id]?.[language]??catalogTaglineFallbacks[product.tagline]?.[language]??product.tagline,
     }))};
   }
   if(pathname==='/api/product/phase') return {phase:'P2',source:'H1_GROWTH_RHYTHM',devOverrideAllowed:false};
@@ -1471,9 +1478,12 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     const members=demoTeamNetworkMembers(state,now);
     const teamComputePoints=members.reduce((sum,member)=>sum+member.monthComputePoints,0);
     if(pathname==='/api/store/purchase-eligibility'){
+      // Trade-in recovery already checked the account before this internal read.
+      if(!request.accountId&&!previewAccountId(state,request.headers?.()??{}))
+        throw Object.assign(new Error('AUTH_REQUIRED'),{status:401});
       const productNo=url.searchParams.get('productNo');
       const product=products.find(item=>item.id===productNo);
-      if(empty||!product)throw Object.assign(new Error('PRODUCT_NOT_AVAILABLE'),{status:404});
+      if(state.catalogState==='empty'||!product)throw Object.assign(new Error('PRODUCT_NOT_AVAILABLE'),{status:404});
       if(product.inventoryMode==='FINITE'&&product.stock<1)refuse('PRODUCT_OUT_OF_STOCK');
       return {...authority,runId:null,productNo,...demoSkuPurchaseRules(state,product,teamComputePoints,now),
         evaluatedAt:now,source:'nx_product + nx_admin_device_sku + nx_user'};
