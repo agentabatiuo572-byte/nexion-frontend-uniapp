@@ -35,13 +35,13 @@
         <!-- Badge, the gap to the next rank and one bar per next-rank condition. -->
         <view class="nx-team-rank-link team-rank" :class="{ 'team-rank--bare': !rankBars.length }" role="link" tabindex="0" :aria-label="t.team.rankBenefits" @click="go('/pages/team/rank')" @keydown.enter.prevent="go('/pages/team/rank')">
           <view class="team-rank__header"><text class="team-rank__title">{{ t.myRank.g1Title }}</text><view class="team-rank__chev" aria-hidden="true"><NxIcon name="chevron-right" /></view></view>
-          <!-- G1: badge and level centred, the gap line under them, then one shared .nx-progress per next-rank condition. -->
+          <!-- G1: level on the left, badge on the right near the card edge, an optional status line under them, then one shared .nx-progress per next-rank condition. -->
           <view class="team-rank__identity">
-            <!-- 徽章位 44：设计稿展柜卡的徽章舞台按 0.36 缩小、以徽章为中心铺在卡片里；舞台压在文字下面，外圈表盘淡出。 -->
-            <view v-if="!visibility.hidden && rankReadable && cardRank !== null" class="team-rank__crest" aria-hidden="true"><RankCrestStage class="team-rank__stage" :rank="cardRank" :theme="theme.resolved" :scale="0.36" :cy-ratio="0.5" /></view>
+            <!-- 徽章位 44 在右侧贴近卡边：设计稿展柜卡的徽章舞台按 0.36 缩小、以徽章为中心铺在卡片里；舞台压在文字下面，外圈表盘淡出。 -->
             <text class="team-rank__level">{{ visibility.mask(myRankDisplay) }}</text>
+            <view v-if="!visibility.hidden && rankReadable && cardRank !== null" class="team-rank__crest" aria-hidden="true"><RankCrestStage class="team-rank__stage" :rank="cardRank" :theme="theme.resolved" :scale="0.36" :cy-ratio="0.5" /></view>
           </view>
-          <text class="team-rank__hint">{{ visibility.mask(rankGapText) }}</text>
+          <text v-if="rankGapText" class="team-rank__hint">{{ visibility.mask(rankGapText) }}</text>
           <view v-if="rankBars.length" ref="rankBarsEl" class="team-rank__bars" aria-hidden="true">
             <template v-for="(bar, index) in rankBars" :key="bar.key"><text class="team-rank__label">{{ bar.label }}</text><view class="nx-progress" :aria-valuenow="visibility.hidden || bar.percent === null ? undefined : rankBarsInView === false ? 0 : bar.percent"><view class="nx-progress__fill" :style="{ width: rankBarsInView === false || visibility.hidden || bar.percent === null ? '0%' : `${bar.percent}%`, transition: rankBarsInView === false ? 'none' : PROGRESS_GROW_TRANSITION, transitionDelay: rankBarsInView === false ? '0ms' : vizStagger(index) }" /></view></template>
           </view>
@@ -293,17 +293,16 @@ const rankProgress = computed(() => teamRankProgress({
   teamComputePoints: vrank.teamComputePoints,
   vDownlineCounts: vrank.vDownlineCounts,
 }, vrank.ladder));
+// 徽章下的一行：读不到等级、最高级、审核中时才写；还差几项不写（条件进度看下面的横条）。
 const rankGapText = computed(() => {
   if (!rankReadable.value) return designCopy.value.benefitsAndRewards;
   const snapshot = !vrank.remoteReady ? readTabSnapshot("rank") : null;
   const underReview = (rank: number) => `${fmt(t.value.myRank.g2Toward, { r: `V${rank}` })} · ${t.value.myRank.reviewTag}`;
   if (snapshot) return snapshot.next === null ? t.value.myRank.topRank
-    : snapshot.reviewPending ? underReview(snapshot.next)
-    : fmt(t.value.myRank.gapTag, { r: `V${snapshot.next}`, n: snapshot.missing });
+    : snapshot.reviewPending ? underReview(snapshot.next) : "";
   const next = rankProgress.value.next;
   if (!next) return t.value.myRank.topRank;
-  return rankProgress.value.reviewPending ? underReview(next.v)
-    : fmt(t.value.myRank.gapTag, { r: `V${next.v}`, n: rankProgress.value.unmetCount });
+  return rankProgress.value.reviewPending ? underReview(next.v) : "";
 });
 // One short bar per condition of the next rank; unknown progress keeps an empty track.
 const rankBars = computed(() => {
@@ -796,15 +795,15 @@ useAutoRecovery({
 .team-rank__header { display: flex; align-items: center; justify-content: space-between; min-height: 24px; gap: 4px; }
 .team-rank__title { min-width: 0; font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); color: var(--v5-ink); }
 .team-rank__chev { display: grid; flex: none; font-size: 18px; color: var(--v5-ink-4); }
-.team-rank__identity { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; }
-.team-rank__crest { position: relative; flex: none; width: 44px; height: 44px; }
+.team-rank__identity { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.team-rank__crest { position: relative; flex: none; width: 44px; height: 44px; margin-right: -6px; }
 .team-rank__stage { position: absolute; z-index: -1; left: 50%; top: 50%; width: 132px; height: 132px; margin: -66px 0 0 -66px;
   -webkit-mask-image: radial-gradient(closest-side, #000 52%, transparent 100%); mask-image: radial-gradient(closest-side, #000 52%, transparent 100%); }
 /* 没有进度条时（V8，或条件全部未知）徽章和说明居中，下半不空（04.3 双卡平衡）。 */
 .team-rank--bare { justify-content: center; }
 .team-rank--bare .team-rank__header { position: absolute; left: var(--ui-space-inset); right: var(--ui-space-inset); top: var(--ui-space-inset); }
 .team-rank__level { font: var(--ui-type-metric-value-weight) var(--ui-type-metric-value)/var(--ui-type-metric-value-lh) var(--font-metric); color: var(--v5-brand); font-variant-numeric: tabular-nums; }
-.team-rank__hint { margin-top: -4px; align-self: center; text-align: center; font: 400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); overflow-wrap: break-word; }
+.team-rank__hint { margin-top: -4px; align-self: flex-start; text-align: left; font: 400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); overflow-wrap: break-word; }
 .team-rank__bars { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 6px 8px; margin-top: auto; }
 .team-rank__label { font: 400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); white-space: nowrap; }
 .team-overview-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--ui-space-inline); align-items: stretch; }
