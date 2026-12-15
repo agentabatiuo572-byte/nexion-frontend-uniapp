@@ -125,16 +125,6 @@ export const RANK_ASSETS = {
   burstPlat: themed("/static/rank/tiers/burst-plat", ".svg"),
   /** V8 横条点选的星点层，双主题共用。 */
   burstGold: { dark: "/static/rank/tiers/burst-gold.svg", light: "/static/rank/tiers/burst-gold.svg" } as ThemePair,
-  /** V7 星河与静态星点（全宽 390×360 的 2 倍）。 */
-  v7Galaxy: themed("/static/rank/v7/v8b-galaxy", "@2x.webp"),
-  /** V7 亮星 8 颗（整层闪烁的循环层）。 */
-  v7Stars: themed("/static/rank/v7/v8b-stars", "@2x.webp"),
-  /** V7 星环，显示 300。 */
-  v7Orbit: themed("/static/rank/v7/v8b-orbit", ".svg"),
-  /** V8 卡面扭索纹、金粉（静态），冠光（呼吸循环层）；卡面不随主题。 */
-  v8Guilloche: "/static/rank/v8/v8a-guilloche@2x.webp",
-  v8Dust: "/static/rank/v8/v8a-dust@2x.webp",
-  v8Rays: "/static/rank/v8/v8a-rays@2x.webp",
   /** V8 五项专享权益的金色徽章，显示 72（H0）／48（H6、E2）。 */
   v8Perks: {
     promo: themed("/static/rank/v8/perk-promo-gold", ".svg"),
