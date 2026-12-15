@@ -2,6 +2,9 @@
   Receipts — ported from Nexion-prototype/app/(main)/me/receipts/page.tsx.
   Remote mode separates Proof-of-Compute from VietQR top-up receipts and keeps
   loading, error, empty, and pagination state scoped to the selected kind.
+  Receipts are read-only. There is no local list, clear action or long-press shortcut.
+-->
+<!-- Historical prototype notes only. The following describes the retired local flow.
   Local fallback is a Proof-of-Compute receipt list with horizontally-scrollable
   category tabs (All / IG / VG / LL / FT / EM / SP / KY), a clear-all action,
   and a month-agnostic row list that opens the ReceiptModal detail.
