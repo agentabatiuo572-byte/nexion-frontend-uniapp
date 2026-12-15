@@ -1,7 +1,9 @@
 <template>
   <AppChassis active="team">
     <view class="rank-page" :class="{ 'rank-page--dock': hasDock }">
-      <SubPageHeader back="/pages/team/team" :title="t.rank.pageTitle" plain :action-label="copy.rankRules" :action="() => go('/pages/team/rank-how')" />
+      <SubPageHeader back="/pages/team/team" :title="t.rank.pageTitle" plain />
+      <!-- 等级说明入口：弱化成问号图标，放在页头行右侧，但跟着页面滚动（不在吸顶页头里）。 -->
+      <view class="rank-help" role="button" tabindex="0" :aria-label="copy.rankRules" @click="go('/pages/team/rank-how')" @keydown.enter.prevent="go('/pages/team/rank-how')" @keydown.space.prevent="go('/pages/team/rank-how')"><NxIcon name="help" :size="20" /></view>
       <view class="rank-content">
         <template v-if="rankAvailable">
           <!-- 身份区：V0–V8 都用设计稿的展柜卡（RankCrestCard，徽章舞台实时绘制轨道和微尘），条件另起一张卡。
@@ -722,11 +724,14 @@ useAutoRecovery({
 </script>
 
 <style scoped>
-.rank-page { color:var(--v5-ink);padding-bottom:28px; }
+.rank-page { position:relative;color:var(--v5-ink);padding-bottom:28px; }
 /* 底部悬浮按钮（04.0）：内容底部留白为 48＋离底＋16，chassis 已给离底＋18。 */
 .rank-page--dock { padding-bottom:46px; }
 /* 页头 56 加内容上边距 4：焦点卡从 60 开始（DESIGN 7.5），抵掉页头自带的 12 下边距。 */
 .rank-content { margin-top:-12px;padding:4px 16px 0; }
+/* 问号与返回键同一行（页头行内边距 6、右侧留 12），44 触区；z-index 高于吸顶页头（50），页头行右侧空着时也点得到。 */
+.rank-help { position:absolute;top:6px;right:12px;z-index:51;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;color:var(--v5-ink-3);cursor:pointer; }
+.rank-help:focus-visible { outline:2px solid var(--v5-brand);outline-offset:-2px; }
 .rank-dock { position:fixed;z-index:35;display:flex;align-items:center; }
 .rank-dock > .nx-button { flex:1; }
 /* 托盘（D4、D4c）：左短状态 13/18（360 12/16）辅助色，浅色 ink-2 保证叠在内容上仍可读；右无底文字按钮，中性墨色、高 48。 */
