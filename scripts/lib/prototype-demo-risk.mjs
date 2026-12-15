@@ -1,6 +1,7 @@
 // Non-binding loopback sample. The real disclosure store and reading gate remain unchanged.
 import { randomUUID } from 'node:crypto';
 import { auxiliaryDemo } from './prototype-demo-auxiliary.mjs';
+import { previewSelectedAccountId } from './prototype-demo-identity.mjs';
 
 const readTokenLifetime = 300000;
 
@@ -10,8 +11,9 @@ export function riskDemo(url, locale, state, request) {
   if (![currentPath, acknowledgmentPath].includes(url.pathname)) return undefined;
   const now = Date.now();
   const base = auxiliaryDemo(new URL(currentPath, url.origin), locale, state, { method: () => 'GET' });
-  state.riskDemo ??= { accepted: state.riskState !== 'unread' };
-  const sample = state.riskDemo;
+  const key = [previewSelectedAccountId(state), base.jurisdiction, base.version].join(':');
+  state.riskDemo ??= {};
+  const sample = state.riskDemo[key] ??= { accepted: state.riskState !== 'unread' };
   if (url.pathname === acknowledgmentPath && request.method() === 'POST') {
     const body = request.postDataJSON() || {};
     const reading = sample.reading;

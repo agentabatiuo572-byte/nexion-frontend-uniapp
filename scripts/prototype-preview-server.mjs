@@ -572,6 +572,9 @@ const server=http.createServer(async(req,res)=>{
     if(/^\/(api|auth)\//.test(url.pathname)) {
       const page=req.headers['x-preview-scenario'];
       if(page&&page!==scenarioId())return refuseStale();
+      if((url.pathname==='/api/legal/risk-disclosure/current'||url.pathname==='/api/legal/risk-disclosure/acknowledgment'
+        ||url.pathname==='/api/stakes'||url.pathname==='/api/stakes/open-status')
+        &&!previewAccountId(state,req.headers))return sendJson(res,{code:401,message:'AUTH_REQUIRED',data:null},401);
       if(state.trialReadState==='user-not-found'&&/^\/api\/trial\/(?:state|eligibility|start|cancel|convert|purchase-options|commands\/[^/]+)$/.test(url.pathname)
           &&previewAccountId(state,req.headers))
         return sendJson(res,{code:404,message:'USER_NOT_FOUND',data:null},404);
@@ -587,11 +590,11 @@ const server=http.createServer(async(req,res)=>{
           fixtureFor(new URL(path,url.origin),{method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>({})}),checkoutFlow?.paginateOrderPage);
         if(data!==undefined)return sendJson(res,{code:0,message:'OK',data});
       }
-      // B12 handoff: this rejection precedes command recording and all money writes.
+      // The legacy preset now reflects the closed App pool, independent of I5 acknowledgment.
       if(req.method==='POST'&&url.pathname==='/api/stakes'&&state.stakingOpenState!=='readonly') {
         let raw='';for await(const chunk of req)raw+=chunk;
         state.stakingAttempts??=[];state.stakingAttempts.push({key:req.headers['idempotency-key'],...JSON.parse(raw||'{}')});
-        if(state.stakingOpenState==='disclosure')return sendJson(res,{code:409,message:'RISK_DISCLOSURE_ACK_REQUIRED',data:null});
+        if(state.stakingOpenState==='disclosure')return sendJson(res,{code:409,message:'STAKING_POOL_STOPPED',data:null},409);
         return sendJson(res,{code:503,message:'DEMO_STAKING_RESULT_UNKNOWN',data:null},503);
       }
       if(req.method==='GET'&&url.pathname==='/api/stakes/open-status'&&state.stakingOpenState!=='readonly') {
