@@ -37,7 +37,7 @@
           <view class="team-rank__header"><text class="team-rank__title">{{ t.myRank.g1Title }}</text><view class="team-rank__chev" aria-hidden="true"><NxIcon name="chevron-right" /></view></view>
           <!-- G1: badge and level centred, the gap line under them, then one shared .nx-progress per next-rank condition. -->
           <view class="team-rank__identity">
-            <!-- 徽章位 44：设计稿展柜卡的徽章舞台按 0.36 缩小、以徽章为中心铺在卡片里（刻度和轨道在文字下面，卡片裁边）。 -->
+            <!-- 徽章位 44：设计稿展柜卡的徽章舞台按 0.36 缩小、以徽章为中心铺在卡片里；舞台压在文字下面，外圈表盘淡出。 -->
             <view v-if="!visibility.hidden && rankReadable && cardRank !== null" class="team-rank__crest" aria-hidden="true"><RankCrestStage class="team-rank__stage" :rank="cardRank" :theme="theme.resolved" :scale="0.36" :cy-ratio="0.5" /></view>
             <text class="team-rank__level">{{ visibility.mask(myRankDisplay) }}</text>
           </view>
@@ -791,15 +791,15 @@ useAutoRecovery({
 <style scoped>
 /* G1 (DESIGN G1, 01 §1.3, 03 §3.6): solid card, card-title role, badge 44 + level in the metric role, centred gap line,
    label column as wide as the longest label so every .nx-progress starts on one line. */
-.team-rank { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: var(--v5-space-2); min-width: 0; min-height: 176px; box-sizing: border-box; padding: var(--ui-space-inset); border-radius: 24px; background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
+.team-rank { position: relative; isolation: isolate; overflow: hidden; display: flex; flex-direction: column; gap: var(--v5-space-2); min-width: 0; min-height: 176px; box-sizing: border-box; padding: var(--ui-space-inset); border-radius: 24px; background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
 :global([data-theme="light"] .team-rank) { box-shadow: inset 0 0 0 1px var(--v5-border), var(--v5-glass-shadow); }
 .team-rank__header { display: flex; align-items: center; justify-content: space-between; min-height: 24px; gap: 4px; }
 .team-rank__title { min-width: 0; font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); color: var(--v5-ink); }
 .team-rank__chev { display: grid; flex: none; font-size: 18px; color: var(--v5-ink-4); }
 .team-rank__identity { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; }
 .team-rank__crest { position: relative; flex: none; width: 44px; height: 44px; }
-.team-rank__stage { position: absolute; left: 50%; top: 50%; width: 132px; height: 132px; margin: -66px 0 0 -66px; }
-.team-rank__level { position: relative; }
+.team-rank__stage { position: absolute; z-index: -1; left: 50%; top: 50%; width: 132px; height: 132px; margin: -66px 0 0 -66px;
+  -webkit-mask-image: radial-gradient(closest-side, #000 52%, transparent 100%); mask-image: radial-gradient(closest-side, #000 52%, transparent 100%); }
 /* 没有进度条时（V8，或条件全部未知）徽章和说明居中，下半不空（04.3 双卡平衡）。 */
 .team-rank--bare { justify-content: center; }
 .team-rank--bare .team-rank__header { position: absolute; left: var(--ui-space-inset); right: var(--ui-space-inset); top: var(--ui-space-inset); }
