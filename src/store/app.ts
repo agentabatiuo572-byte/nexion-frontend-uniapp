@@ -951,7 +951,14 @@ export const useApp = defineStore("app", () => {
   async function stopGiftTrial(target: Device | OwnedGiftTrial, request: RemoteAccountRequest, notify: GiftTrialStop["notify"]) {
     const id = "deviceId" in target ? target.deviceId : target.id;
     if (giftTrialStopState(id) === "submitting") return;
-    if (!remoteAccountEpoch.isCurrent(request) || !canStopGiftTrial(target)) return notify("changed");
+    if (!remoteAccountEpoch.isCurrent(request)) return notify("changed");
+    // The dialog can outlive the trial: an owner read may already have recorded its end.
+    const ended = giftTrialDetail(id);
+    if (ended?.state === "ENDED") {
+      if (!showingGiftTrialDetail(id)) notify(ended.reason === "EXPIRED" ? "expired" : "ended", ended.endedAt);
+      return;
+    }
+    if (!canStopGiftTrial(target)) return notify("changed");
     const version = Number(target.rowVersion);
     const stop: GiftTrialStop = { status: "submitting", version, notify };
     giftTrialStops.set(id, stop);
