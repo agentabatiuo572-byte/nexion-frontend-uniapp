@@ -34,7 +34,7 @@ const MAX_ANIM_MS = 7600;
 const SETTLE_RAMP_MS = 1200;
 const FRAME_INTERVAL_MS = 1000 / 30;
 const ORBIT_SEGS = 48;
-const MIN_TITLE_PX = 16;
+const MIN_TITLE_PX = 14;
 
 interface Mote {
   baseA: number;
@@ -677,7 +677,7 @@ class NoticeViewController {
     this.updateScrollCue(host);
   }
 
-  /** Step single-line title from base (21px / 19px on 360) down to 16px min so it never touches big glyph or clips. */
+  /** Step single-line title from base (21px / 19px on 360) down to the 14px minimum so it never touches big glyph or clips. */
   private fitTitle(host: HTMLElement) {
     const titleEl = host.querySelector<HTMLElement>(".ind-title");
     const lockupEl = host.querySelector<HTMLElement>(".ind-lockup");
@@ -715,7 +715,7 @@ class NoticeViewController {
       titleEl.style.setProperty("--ind-title-fit", `${size}px`);
     }
 
-    // If a wide 28-char non-CJK title still edges past availW at 16px, tighten tracking slightly without going below 16px.
+    // If a wide 28-char non-CJK title still edges past availW at the minimum, tighten tracking slightly.
     if (size === MIN_TITLE_PX && measure() > availW) {
       const isZh = (document.documentElement.lang || "").toLowerCase().startsWith("zh");
       if (!isZh) {
