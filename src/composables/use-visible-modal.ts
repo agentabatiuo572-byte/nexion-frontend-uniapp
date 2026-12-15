@@ -6,11 +6,11 @@ type ModalHost = { route: Ref<string>; page: Ref<Page | undefined>; layers: Map<
 const registerExitKey: InjectionKey<() => () => void> = Symbol("visible-modal-exit");
 const registerLayerKey: InjectionKey<(kind: ModalKind) => () => void> = Symbol("visible-modal-layer");
 const hosts = shallowReactive(new Set<ModalHost>());
-const platformLayers = shallowReactive(new Set<Page>());
+const platformLayers = shallowReactive(new Set<{ page: Page }>());
 export const visibleModalHost = computed(() => Array.from(hosts)[hosts.size - 1]);
 const platformOccupied = computed(() => {
   const page = visibleModalHost.value?.page.value;
-  return !!page && platformLayers.has(page);
+  return Array.from(platformLayers).some(layer => layer.page === page);
 });
 export const visibleModalOccupied = computed(() => !!visibleModalHost.value?.layers.size || platformOccupied.value);
 /** Automatic dialogs wait for the previous mask to finish leaving. */
@@ -43,8 +43,10 @@ export function useVisibleModalHost(active: () => boolean, chassisRoute: Ref<str
   }, { immediate: true, flush: "sync" });
 }
 
-export function useModalRegistration() {
-  return inject(registerLayerKey, null);
+/** A dialog opened by the page component itself sits above its own chassis and has no host to inject, so it holds the
+ *  visible page instead. */
+export function useModalRegistration(): (kind: ModalKind) => () => void {
+  return inject(registerLayerKey, () => holdPlatformModal(), false);
 }
 
 export function useModalExit(open: Ref<boolean>, ms: number) {
@@ -66,6 +68,7 @@ export function useModalExit(open: Ref<boolean>, ms: number) {
 export function holdPlatformModal() {
   const page = getCurrentPages().slice(-1)[0];
   if (!page) return () => {};
-  platformLayers.add(page);
-  return () => { platformLayers.delete(page); };
+  const layer = { page };
+  platformLayers.add(layer);
+  return () => { platformLayers.delete(layer); };
 }
