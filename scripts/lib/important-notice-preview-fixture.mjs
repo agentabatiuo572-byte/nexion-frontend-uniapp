@@ -74,7 +74,11 @@ export function selectImportantNotice(state, update, locale) {
   if (scene === 'review' || scene === 'purchase') add('FIRST_PURCHASE', { type: 'PAGE', route: '/pages/me/devices' });
   else if (scene === 'open-error') add('VRANK_V1', { type: 'PAGE', route: '/pages/genesis/marketplace' });
   else if (scene === 'withdrawal') add('FIRST_WITHDRAWAL', support);
-  else if (scene === 'frozen') add('WITHDRAWAL_FROZEN', support);
+  else if (scene === 'frozen') {
+    state.importantNoticeSample.withdrawal = { withdrawalNo: 'WD-' + 'B303'.repeat(8), amount: 150, fee: 1, netReceive: 149,
+      status: 'FROZEN', riskRoute: 'manual', at: now - 3600000 };
+    add('WITHDRAWAL_FROZEN', support);
+  }
   else if (scene === 'fallback') add('VRANK_V1', { type: 'IM', imTool: 'WHATSAPP', url: 'https://wa.me/00000000000' });
   else add(`VRANK_${scene.startsWith('V') ? scene : 'V1'}`, { type: 'IM', imTool: 'TELEGRAM', url: 'https://t.me/uvel_preview' }, 1);
 }

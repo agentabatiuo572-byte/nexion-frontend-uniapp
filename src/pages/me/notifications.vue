@@ -936,7 +936,9 @@ let noticeTap = 0;
 async function toggle(n: Notification) {
   if (openedSwipeKey.value) { closeOpenSwipe(); return; }
   const tap = ++noticeTap;
+  const opening = expandedId.value !== n.id;
   if (n.noticeNo) {
+    if (!opening) { expandedId.value = null; return; }
     const intent = captureIntent();
     const language = locale.code;
     const current = () => tap === noticeTap && isCurrentIntent(intent) && language === locale.code
@@ -949,7 +951,6 @@ async function toggle(n: Notification) {
   }
   if (n.earning) { void openEarningDetail(n, n.earning); return; }
   if (directNotice(n)) { void onTap(n); return; }
-  const opening = expandedId.value !== n.id;
   void notifs.markRead(n.id);
   expandedId.value = opening ? n.id : null;
 }

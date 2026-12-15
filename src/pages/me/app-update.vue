@@ -49,6 +49,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { onBackPress, onShow } from "@dcloudio/uni-app";
+import { useImportantNotice } from "@/store/important-notice";
 import DeviceStatusBar from "@/components/device/device-status-bar.vue";
 import { navBack } from "@/lib/route";
 import { current, checkFailed, checking, checkUpdate, installed, language, openInstaller, resourceInstalling, restartPending, words } from "@/services/native-update";
@@ -95,7 +96,11 @@ async function refresh() {
   await checkUpdate(true);
   if (afterOpen && upgrade.value) state.value = "returned";
 }
-onShow(() => { void refresh(); });
+onShow(() => {
+  // This blocked page has no AppChassis to announce its route.
+  useImportantNotice().blockedPageShown();
+  void refresh();
+});
 onBackPress(() => {
   if (required.value) return true;
   if (confirming.value) { confirming.value = false; return true; }

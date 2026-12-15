@@ -62,36 +62,50 @@ export const useImportantNotice = defineStore("importantNotice", () => {
     } catch { /* Only this account's next foreground/start retries the acknowledgement. */ }
   }
 
-  const canPresent = computed(() => active.value && foregroundReadAllowed() && !notice.value && !used.value
-    && reminderDialogAllowed(visibleModalHost.value?.route.value ?? "")
-    && !visibleModalOccupied.value && !visibleModalExiting.value && reminder.surface !== "dialog" && !reminder.opening);
+  // No host during a page handoff is not itself a blocked page. Keep the current read
+  // alive, but never present (or keep a candidate) without a visible destination.
+  const availability = computed(() => {
+    if (!active.value || !foregroundReadAllowed() || notice.value || used.value) return "blocked";
+    const route = visibleModalHost.value?.route.value;
+    if (!route) return "between";
+    return reminderDialogAllowed(route) && !visibleModalOccupied.value && !visibleModalExiting.value
+      && reminder.surface !== "dialog" && !reminder.opening ? "ready" : "blocked";
+  });
+  const canPresent = computed(() => availability.value === "ready");
   const waiting = computed(() => canPresent.value && (!reminder.initialReadSettled || replaying.value));
   const blocksMilestone = computed(() => waiting.value || reading.value || !!notice.value);
   const canRead = computed(() => canPresent.value && !waiting.value);
 
+  let readDue = true;
+  function blockedPageShown() {
+    readDue = true;
+    readVersion++;
+    reading.value = false;
+  }
   async function refresh() {
-    if (!canRead.value || reading.value || !current()) return;
+    if (reading.value || !current()) return;
+    if (!canRead.value) { readDue = true; return; }
+    readDue = false;
     const version = ++readVersion;
     reading.value = true;
     try {
       // Let the new visible page register any masks before issuing the GET.
       await nextTick();
-      if (version !== readVersion || !canRead.value || !current()) return;
+      if (version !== readVersion || !current()) return;
+      if (!canRead.value) { readDue = true; return; }
       const language = locale.code;
       const result = await importantNoticeApi.pending(serverLanguage(language), requests.signal);
-      if (version !== readVersion || language !== locale.code || !canRead.value || !current()
+      if (version !== readVersion || language !== locale.code || !current()
           || !result || unreported().has(result.noticeNo)) return;
+      if (!canRead.value) { readDue = true; return; }
       manual.value = false;
       notice.value = result;
     } catch { /* No cached candidate or recovery prompt. Wait for the next eligible trigger. */ }
     finally { if (version === readVersion) reading.value = false; }
   }
-  watch(canRead, allowed => {
-    if (allowed) void refresh();
-    else {
-      readVersion++;
-      reading.value = false;
-    }
+  watch([availability, canRead], ([state, allowed]) => {
+    if (state === "blocked") blockedPageShown();
+    else if (allowed && readDue) void refresh();
   }, { flush: "sync" });
 
   function shown(value: ImportantNotice) {
@@ -160,6 +174,16 @@ export const useImportantNotice = defineStore("importantNotice", () => {
     endAttempt();
     if (Date.now() <= deadline) finish(value, true);
   }
+  async function noticeChatRoute(valid: () => boolean) {
+    const conversations = useConversations();
+    const route = await advisorChatRoute(conversations);
+    if (!valid() || route !== "/pages/support/chat?start=advisor") return route;
+    // Match chat.vue: recovering an unresolved send does not create a new conversation.
+    const saved = conversations.composer("start:advisor").failedSend;
+    if (saved && !saved.settled && await conversations.hasPendingHumanCreate("advisor", saved.text, saved.attachmentId)) return route;
+    const outcome = await conversations.refreshCategories(valid, true);
+    return outcome === "applied" && conversations.categoryEnabled("advisor") ? route : null;
+  }
   async function act() {
     const value = notice.value;
     if (!value || busy.value || !current()) return;
@@ -169,8 +193,9 @@ export const useImportantNotice = defineStore("importantNotice", () => {
     const valid = () => value === notice.value && current();
     let opened = false;
     try {
-      const route = action.type === "PAGE" ? action.route : await advisorChatRoute(useConversations());
+      const route = action.type === "PAGE" ? action.route : await noticeChatRoute(valid);
       if (!valid()) return;
+      if (!route) return finish(value, false);
       opened = await navigateFromOpenDialog(() => valid() ? navTo(route, { quiet: true }) : Promise.resolve(false));
     } catch { /* Unavailable routes and rejected navigations share one failure message. */ }
     finish(value, opened);
@@ -215,5 +240,5 @@ export const useImportantNotice = defineStore("importantNotice", () => {
   onScopeDispose(() => { unsubscribe?.(); clearAccount(); });
 
   return { notice, manual, copy, busy, blocksMilestone, shown, dismiss, act, openFromNotification,
-    bindAccount, start, stop, appHidden, refresh };
+    bindAccount, start, stop, appHidden, refresh, blockedPageShown };
 });

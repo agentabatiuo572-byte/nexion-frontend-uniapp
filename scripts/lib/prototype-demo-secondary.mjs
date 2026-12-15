@@ -172,7 +172,7 @@ export function demoWithdrawals(state, now = Date.now(), user = demoWithdrawalUs
       return { withdrawalNo: demoHasLongContent(state) ? demoLongWithdrawalNo(sample) : sample,
         amount: 100, netReceive: 99, fee: 1, status, at: sampleAt - (i + 2) * day, holdUntil: sampleAt - day };
     }));
-  const payoutDateOrders = history || refundSamples.length ? [] : demoPayoutDateOrders(state, sampleAt);
+  const payoutDateOrders = history || refundSamples.length ? [] : demoPayoutDateOrders(state, sampleAt, user);
   const chainRows = [...payoutDateOrders, ...chainOrders].map(({ at, holdUntil = at, riskRoute, ...order }) => ({
     ...order, targetAddress: `0x${'1'.repeat(40)}`, chain: 'USDT-BEP20',
     holdUntil: new Date(holdUntil).toISOString(), createdAt: new Date(at).toISOString(),

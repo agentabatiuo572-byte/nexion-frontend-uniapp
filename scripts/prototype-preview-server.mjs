@@ -513,6 +513,11 @@ const server=http.createServer(async(req,res)=>{
           const payment=checkoutFlow?.seedRemoteOrderPayment(url.origin);
           if(payment&&payment.status!==200)throw Object.assign(new Error(payment.message),{status:payment.status});
         }
+        if(update.importantNoticeState==='review'){
+          const result=applyDemoOrderTopupScene(url,state,Date.now(),checkoutFlow,'finance-review');
+          if(result.status!==200)return sendJson(res,result.body,result.status);
+          state.importantNoticeSample.orderNo=result.body.data.orderNo;
+        }
         const topupSelection=demoOptions.orderTopupState.find(([value])=>value===update.orderTopupState);
         if(topupSelection||update.reset||scenarioChange){
           const scene=topupSelection?.[0]??state.orderTopupState;
