@@ -136,6 +136,9 @@ export function computeDemo(url, state, request, now, facts) {
     const assignment=({id:deviceId,instanceNo,deviceType})=>({deviceId,instanceNo,deviceType,lockUntil:null,
       recoveryPending: mode === 'recovering' && devices.includes(deviceId), recoveryReason: mode === 'recovering' && devices.includes(deviceId) ? 'LEGACY_COMPLETE_OUTCOME_UNKNOWN' : null,
       ...(longHistory&&{phoneValidUntil:null}),
+      // The preview confirms phones online once at the scenario anchor. Reads and task cycles never renew it.
+      ...(simulated&&['PHONE','MOBILE'].includes(deviceType)&&devices.includes(deviceId)
+        &&!state.stoppedDevices?.includes(deviceId)&&{phoneValidUntil:state.computeAnchor+3_600_000}),
       simulationState: state.stoppedDevices?.includes(deviceId) ? 'STOPPED' : devices.includes(deviceId) ? 'RUNNING' : 'WAITING_CONFIG',
       currentTask: !devices.includes(deviceId) || state.stoppedDevices?.includes(deviceId) || mode === 'recovering' ? null : task(deviceId, status),
       recentTasks: pending&&devices.includes(deviceId)&&!snapshots[deviceId].deliveryCycle?[task(deviceId,'COMPLETED')]:
