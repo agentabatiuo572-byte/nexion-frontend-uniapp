@@ -6,7 +6,7 @@
     </view>
     <view class="rank-conditions__rows">
       <view v-for="row in rows" :key="row.key" class="rank-condition-row">
-        <view class="rank-condition-row__ring" :class="{ 'nx-viz-sweep': sweep && !hidden, 'rank-condition-row__ring--met': row.met && !hidden }" role="progressbar" :aria-label="row.name" :aria-valuemin="0" :aria-valuemax="100" :aria-valuenow="hidden ? undefined : row.percent" :aria-valuetext="row.spoken" :style="{ '--nx-viz-ring': hidden ? 0 : (row.percent ?? 0) }"><NxIcon v-if="row.met && !hidden" name="check" :size="16" /></view>
+        <view class="rank-condition-row__ring" :class="{ 'rank-condition-row__ring--met': row.met && !hidden }" role="progressbar" :aria-label="row.name" :aria-valuemin="0" :aria-valuemax="100" :aria-valuenow="hidden ? undefined : row.percent" :aria-valuetext="row.spoken"><svg class="rank-condition-row__svg" viewBox="0 0 24 24" aria-hidden="true"><circle class="rank-condition-row__track" cx="12" cy="12" r="10.5" /><circle v-if="!hidden && (row.percent ?? 0) > 0" class="rank-condition-row__arc" :class="{ 'nx-viz-sweep': sweep }" cx="12" cy="12" r="10.5" pathLength="100" :style="{ '--nx-viz-ring': row.percent }" /></svg><NxIcon v-if="row.met && !hidden" name="check" :size="12" /></view>
         <text class="rank-condition-row__name">{{ row.name }}</text>
         <view class="rank-condition-row__value" aria-hidden="true"><text class="rank-condition-row__current">{{ row.current }}</text><text> / </text><text class="rank-condition-row__target">{{ row.target }}</text><text v-if="row.unit">&#160;{{ row.unit }}</text></view>
       </view>
@@ -15,7 +15,7 @@
       <view class="rank-conditions__fold-head" role="button" tabindex="0" :aria-expanded="priorOpen ? 'true' : 'false'" :aria-controls="foldId" @click="priorOpen = !priorOpen" @keydown.enter.prevent="priorOpen = !priorOpen" @keydown.space.prevent="priorOpen = !priorOpen"><text>{{ priorTitle }}</text><NxIcon :name="priorOpen ? 'minus' : 'plus'" :size="16" /></view>
       <view v-if="priorOpen" :id="foldId" class="rank-conditions__rows">
         <view v-for="row in prior" :key="row.key" class="rank-condition-row">
-          <view class="rank-condition-row__ring" :class="{ 'nx-viz-sweep': sweep && !hidden, 'rank-condition-row__ring--met': row.met && !hidden }" role="progressbar" :aria-label="row.name" :aria-valuemin="0" :aria-valuemax="100" :aria-valuenow="hidden ? undefined : row.percent" :aria-valuetext="row.spoken" :style="{ '--nx-viz-ring': hidden ? 0 : (row.percent ?? 0) }"><NxIcon v-if="row.met && !hidden" name="check" :size="16" /></view>
+          <view class="rank-condition-row__ring" :class="{ 'rank-condition-row__ring--met': row.met && !hidden }" role="progressbar" :aria-label="row.name" :aria-valuemin="0" :aria-valuemax="100" :aria-valuenow="hidden ? undefined : row.percent" :aria-valuetext="row.spoken"><svg class="rank-condition-row__svg" viewBox="0 0 24 24" aria-hidden="true"><circle class="rank-condition-row__track" cx="12" cy="12" r="10.5" /><circle v-if="!hidden && (row.percent ?? 0) > 0" class="rank-condition-row__arc" :class="{ 'nx-viz-sweep': sweep }" cx="12" cy="12" r="10.5" pathLength="100" :style="{ '--nx-viz-ring': row.percent }" /></svg><NxIcon v-if="row.met && !hidden" name="check" :size="12" /></view>
           <text class="rank-condition-row__name">{{ row.name }}</text>
           <view class="rank-condition-row__value" aria-hidden="true"><text class="rank-condition-row__current">{{ row.current }}</text><text> / </text><text class="rank-condition-row__target">{{ row.target }}</text><text v-if="row.unit">&#160;{{ row.unit }}</text></view>
         </view>
@@ -79,12 +79,14 @@ const priorOpen = ref(false);
 .rank-conditions__lead :deep(.nx-hint) { margin-left: 4px; }
 .rank-conditions__badge { margin-right: 6px; }
 .rank-conditions__rows { display: flex; flex-direction: column; }
-.rank-condition-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; column-gap: 10px; min-height: 40px; padding: 6px 0; box-sizing: border-box; border-bottom: 1px solid color-mix(in srgb, var(--v5-ink) 6%, transparent); }
+.rank-condition-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; min-height: 40px; padding: 6px 0; box-sizing: border-box; border-bottom: 1px solid color-mix(in srgb, var(--v5-ink) 6%, transparent); }
 .rank-condition-row:last-child { border-bottom: 0; }
-/* 28px 小圆环：环宽 3.5，轨道前景色 8%，填充品牌色；达成满环加 16px 勾。只在入场时扫一次（--nx-viz-ring）。 */
-.rank-condition-row__ring { position: relative; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: var(--v5-brand); }
-/* --nx-viz-ring 注册为不继承，伪元素要显式继承环上的值（含扫描动画中的值）。 */
-.rank-condition-row__ring::before { content: ""; position: absolute; inset: 0; --nx-viz-ring: inherit; border-radius: 50%; background: conic-gradient(var(--v5-brand) calc(var(--nx-viz-ring) * 1%), color-mix(in srgb, var(--v5-ink) 8%, transparent) 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px)); }
+/* 24px 细圆环：环宽 1.75、圆头，从 12 点顺时针；轨道前景色 10%，填充品牌色；进度为 0 或隐藏时只有轨道；达成满环加 12px 勾。只在入场时扫一次（--nx-viz-ring）。 */
+.rank-condition-row__ring { position: relative; display: grid; place-items: center; width: 24px; height: 24px; color: var(--v5-brand); }
+/* 进度值 --nx-viz-ring 和入场扫描直接放在圆弧上：WebKit 里注册属性经 inherit 传进 svg 子元素读不到实时值。 */
+.rank-condition-row__svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; transform: rotate(-90deg); }
+.rank-condition-row__track { fill: none; stroke: color-mix(in srgb, var(--v5-ink) 10%, transparent); stroke-width: 1.75; }
+.rank-condition-row__arc { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-dasharray: calc(var(--nx-viz-ring) * 1) 200; }
 .rank-condition-row__ring :deep(.nx-icon) { position: relative; }
 .rank-condition-row__name { min-width: 0; font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); color: var(--v5-ink); overflow-wrap: break-word; }
 .rank-condition-row__value { display: flex; align-items: baseline; font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
