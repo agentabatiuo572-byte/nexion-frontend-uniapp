@@ -17,16 +17,25 @@ function bankAccount(state, user = demoWithdrawalUser(state)) {
   return accounts[user] ??= { quotes: {}, orders: {}, commands: {} };
 }
 
-function bankConfig(state, now) {
+function hasUnsettledWithdrawal(state, now, user) {
+  // AppPayoutAddressMapper: REFUNDED is settled; REVIEW_REJECTED alone still blocks changes.
+  const terminal = ['COMPLETED', 'CONFIRMED', 'SUCCESS', 'REFUNDED', 'REJECTED', 'CANCELLED', 'FAILED'];
+  return demoWithdrawals(state, now, user).some(row => !terminal.includes(row.status.toUpperCase()));
+}
+
+function bankConfig(state, now, user = demoWithdrawalUser(state)) {
   const base = secondaryDemo(bankConfigUrl, state);
-  let beneficiary = bankAccount(state).beneficiary ?? base.beneficiary;
+  let beneficiary = bankAccount(state, user).beneficiary ?? base.beneficiary;
   if (beneficiary && state.bankAvailabilityState === 'routing-unverified') {
     beneficiary = { ...beneficiary, bankRoutingVerified: false };
   } else if (beneficiary && state.bankAvailabilityState === 'account-unavailable') {
     beneficiary = { ...beneficiary, canWithdraw: false };
   }
-  return { ...base, beneficiary, ...(base.bankSelection === 'USER_SELECTED' && { bindingOtpRequired: !!beneficiary }),
-    unresolvedIntent: demoBankWithdrawalIntent(state, now) };
+  const unresolvedIntent = demoBankWithdrawalIntent(state, now, user);
+  const bindingBlockedReason = hasUnsettledWithdrawal(state, now, user) ? 'BANK_WITHDRAWAL_IN_FLIGHT'
+    : unresolvedIntent ? 'BANK_WITHDRAWAL_UNRESOLVED_INTENT' : null;
+  return { ...base, beneficiary, bindingOtpRequired: !!beneficiary,
+    unresolvedIntent, bindingAllowed: bindingBlockedReason === null, bindingBlockedReason };
 }
 
 function canQuote({ enabled, beneficiary, policy, capacity }, amountUsdt) {
@@ -166,7 +175,11 @@ export function bankDemo(url, state, request) {
       fail('OTP_INVALID', 400);
     }
   };
-  const config = () => bankConfig(state, now);
+  const config = () => bankConfig(state, now, user);
+  const validateBinding = current => {
+    if (current.bindingBlockedReason) fail(current.bindingBlockedReason);
+    if (current.beneficiary) validateOtp('bank');
+  };
   const selectedBank = current => {
     const bank = current.banks.find(bank => bank.code === input().bankCode);
     if (!bank) fail('BANK_CODE_INVALID', 422);
@@ -177,7 +190,12 @@ export function bankDemo(url, state, request) {
     evidenceRef: null, providerOrderId: null, providerStatus: null, checkedAt: null, amountUsdt: null,
   } });
   if (path === '/api/withdrawals/bank/config' && method === 'GET') return config();
-  if (path === '/api/withdrawals/bank/beneficiary/otp' && method === 'POST') return challenge('bank');
+  if (path === '/api/withdrawals/bank/beneficiary/otp' && method === 'POST') {
+    const current = config();
+    if (!current.beneficiary) fail('BANK_CHANGE_OTP_NOT_REQUIRED');
+    if (current.bindingBlockedReason) fail(current.bindingBlockedReason);
+    return challenge('bank');
+  }
   if (path === '/api/withdrawals/bank/beneficiary' && method === 'POST') return command('bind', () => {
     const body = input(), current = config();
     if (current.bankSelection === 'USER_SELECTED') {
@@ -187,7 +205,7 @@ export function bankDemo(url, state, request) {
       if (!/^\d{6,32}$/.test(body.account) || !/^[A-Z]+(?: [A-Z]+)*$/.test(holder) || holder.length < 2 || holder.length > 100) {
         fail('BANK_DETAILS_INVALID', 400);
       }
-      if (current.beneficiary) validateOtp('bank');
+      validateBinding(current);
       demo.holder = holder;
       demo.beneficiary = { bankCode: bank.code, bankName: bank.name, bankRequired: false, bankRoutingVerified: true,
         maskedAccount: '••••' + body.account.slice(-4), effectiveAt: new Date(now).toISOString(),
@@ -195,8 +213,8 @@ export function bankDemo(url, state, request) {
       delete demo.bankOtp;
       return { beneficiary: snapshot(demo.beneficiary) };
     }
-    if (current.beneficiary) validateOtp('bank');
     if (!/^\d{6,32}$/.test(body.account) || !String(body.holder || '').trim() || body.bankCode !== '' || body.accountRoutingConfirmed !== true) fail('BANK_DETAILS_INVALID', 400);
+    validateBinding(current);
     demo.beneficiary = { bankCode: '', bankName: 'ACCOUNT_ROUTED', bankRoutingVerified: true, maskedAccount: '••••' + body.account.slice(-4), effectiveAt: new Date(now).toISOString(), nextChangeAt: new Date(now).toISOString(), beneficiaryNo: 'DEMO-BANK-2', canWithdraw: true };
     delete demo.bankOtp;
     return { beneficiary: snapshot(demo.beneficiary) };
@@ -208,6 +226,9 @@ export function bankDemo(url, state, request) {
     if (current.beneficiary.bankCode) fail('BANK_CODE_ALREADY_SET');
     const bank = selectedBank(current);
     demo.beneficiary = { ...current.beneficiary, bankCode: bank.code, bankName: bank.name, bankRequired: false, canWithdraw: true };
+    for (const row of Object.values(demo.quotes)) {
+      if (!row.order && !row.quote.bankCode && Date.parse(row.quote.expiresAt) > now) row.abandoned = true;
+    }
     return { beneficiary: snapshot(demo.beneficiary) };
   });
   if (path === '/api/withdrawals/bank/quotes' && method === 'POST') {
@@ -269,9 +290,7 @@ export function bankDemo(url, state, request) {
     validateOtp('address');
     // verifyAndConsume commits in REQUIRES_NEW: later in-flight/cooldown refusals still burn this code.
     delete demo.addressOtp;
-    // Keep the backend's exact terminal set: REFUNDED is settled; REVIEW_REJECTED alone still blocks changes.
-    const terminal = ['COMPLETED', 'CONFIRMED', 'SUCCESS', 'REFUNDED', 'REJECTED', 'CANCELLED', 'FAILED'];
-    if (demoWithdrawals(state, now, user).some(row => !terminal.includes(row.status.toUpperCase()))) fail('PAYOUT_ADDRESS_CHANGE_BLOCKED_BY_WITHDRAWAL');
+    if (hasUnsettledWithdrawal(state, now, user)) fail('PAYOUT_ADDRESS_CHANGE_BLOCKED_BY_WITHDRAWAL');
     const current = demoPayoutAddresses(state, now, user).find(row => row.network === network);
     if (current && Date.parse(current.nextChangeAllowedAt) > now) fail('PAYOUT_ADDRESS_CHANGE_COOLDOWN');
     if (current && address.toLowerCase() === current.address.toLowerCase()) return snapshot(current);

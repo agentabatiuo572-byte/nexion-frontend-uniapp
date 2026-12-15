@@ -558,6 +558,9 @@ const server=http.createServer(async(req,res)=>{
     if(/^\/(api|auth)\//.test(url.pathname)) {
       const page=req.headers['x-preview-scenario'];
       if(page&&page!==scenarioId())return refuseStale();
+      if((url.pathname==='/api/legal/risk-disclosure/current'||url.pathname==='/api/legal/risk-disclosure/acknowledgment'
+        ||url.pathname==='/api/stakes'||url.pathname==='/api/stakes/open-status')
+        &&!previewAccountId(state,req.headers))return sendJson(res,{code:401,message:'AUTH_REQUIRED',data:null},401);
       if(req.method==='GET'&&url.pathname==='/auth/users/oauth/provider/linked'){
         const response=authDemo.linkedProviders(req.headers);
         return sendJson(res,response.body,response.status);
@@ -619,8 +622,8 @@ const server=http.createServer(async(req,res)=>{
       const realtimeTicket=req.method==='POST'&&url.pathname==='/api/app/support/realtime-ticket';
       const trialWrite=req.method==='POST'&&/^\/api\/trial\/(start|cancel|convert)$/.test(url.pathname);
       const dayOneRoiObservation=req.method==='POST'&&url.pathname==='/api/growth/day-one/page-observations/s1-roi';
-      // AppStakingService.open refuses an unacknowledged risk disclosure before recording the command.
-      if(req.method==='POST'&&url.pathname==='/api/stakes'&&state.stakingOpenState==='disclosure')return sendJson(res,{code:409,message:'RISK_DISCLOSURE_ACK_REQUIRED',data:null});
+      // The legacy preset now reflects the closed App pool, independent of I5 acknowledgment.
+      if(req.method==='POST'&&url.pathname==='/api/stakes'&&state.stakingOpenState==='disclosure')return sendJson(res,{code:409,message:'STAKING_POOL_STOPPED',data:null},409);
       const conversationDelete=req.method==='DELETE'&&/^\/api\/app\/support\/conversations\/DEMO-SUPPORT-\d+$/.test(url.pathname);
       const notificationDelete=req.method==='DELETE'&&/^\/api\/notifications\/[^/]+$/.test(url.pathname);
       if(notificationDelete&&!previewAccountId(state,req.headers))return sendJson(res,{code:401,message:'AUTH_REQUIRED',data:null},401);
