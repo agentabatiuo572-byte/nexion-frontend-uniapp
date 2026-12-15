@@ -18,6 +18,7 @@ import { onLaunch, onShow, onHide, onPageNotFound } from "@dcloudio/uni-app";
 import { useApp } from "@/store/app";
 import { useConversations } from '@/store/conversations';
 import { useStrongReminder } from '@/store/strong-reminder';
+import { useImportantNotice } from '@/store/important-notice';
 import {
   useFreeTrial,
   liveShadowUSD,
@@ -404,7 +405,10 @@ function runScheduledReads(route: string, reconnected = false) {
   }
   const slot = Math.floor((now - idleReadOffset) / IDLE_READ_MS);
   const idleDue = slot > lastIdleSlot;
-  if (idleDue) lastIdleSlot = slot;
+  if (idleDue) {
+    lastIdleSlot = slot;
+    void useImportantNotice().refresh();
+  }
 
   const trial = useFreeTrial();
   const epoch = trial.getBindingEpoch();
@@ -1341,6 +1345,7 @@ function installBusinessLoopProbe(): void {
 // 🔴 不变量:守卫只随前台/后台成对开关 —— onShow 起、onHide 停,其余任何时候都活着。
 // 它在白名单页由自身前两行(checkAuthGuard/checkSession 的白名单短路)保持惰性,常开无业务副作用。
 function stopBusinessLoops() {
+  useImportantNotice().stop();
   useStrongReminder().stop();
   useConversations().stopRealtime();
   businessLoopsRunning = false;
@@ -1393,6 +1398,7 @@ function ensureBusinessLoopsAllowed(): boolean {
 function ensureBusinessLoopsRunning(): boolean {
   if (!ensureBusinessLoopsAllowed()) return false;
   useStrongReminder().start();
+  void useImportantNotice().start();
   useConversations().startRealtime();
   if (businessLoopsRunning) return true;
 

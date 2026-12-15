@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { visibleModalHost, visibleModalOccupied } from "@/composables/use-visible-modal";
+import { visibleModalExiting, visibleModalHost, visibleModalOccupied } from "@/composables/use-visible-modal";
+import { useImportantNotice } from "@/store/important-notice";
 import { useStrongReminder } from "@/store/strong-reminder";
 
 /**
@@ -102,7 +103,8 @@ export const usePopupArbiter = defineStore("popupArbiter", () => {
    */
   const visitClaimed = ref(false);
 
-  const automaticScreenBusy = computed(() => visibleModalOccupied.value || useStrongReminder().surface === "dialog");
+  const automaticScreenBusy = computed(() => visibleModalOccupied.value || visibleModalExiting.value
+    || useStrongReminder().surface === "dialog" || useImportantNotice().blocksMilestone);
   const automaticEntryBlocked = computed(() => current.value !== null || visitClaimed.value || automaticScreenBusy.value);
 
   function claimStrongReminderVisit() {

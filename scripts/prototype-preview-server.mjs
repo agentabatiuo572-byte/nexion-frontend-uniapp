@@ -1,3 +1,4 @@
+import { importantNoticePath, importantNoticeResponse, selectImportantNotice } from './lib/important-notice-preview-fixture.mjs';
 import { strongReminderOpenedPath } from './lib/strong-reminder-preview-fixture.mjs';
 // Loopback-only presentation server. No request is proxied to a real backend.
 import http from 'node:http';
@@ -117,6 +118,12 @@ let tradeinRecoverySeed;
 // scenario, makes every same-origin request carry this page's scenario, and reloads the page when a reply comes from
 // another scenario or another page has entered one, so a page of an old scenario never acts in the new one.
 function previewScenarioPage(scenario,keys,purchaseCashierPrefix,eventScene,recoveryEntries){
+  // No external IM request leaves the local preview.
+  const openPopup=window.open;
+  window.open=function(...args){
+    if(args[0]==='https://t.me/uvel_preview'||args[0]==='https://wa.me/00000000000')args[0]='about:blank';
+    return openPopup.apply(this,args);
+  };
   // Keep the bank top-up placeholder on its current page.
   window.navigation?.addEventListener('navigate',event=>{if(event.destination.url==='https://api.hdpayadmin.com/pay/demo-preview-only')event.preventDefault();});
   // The app validates the hosted address first. Rewrite it before assigning the iframe's source.
@@ -267,6 +274,9 @@ const server=http.createServer(async(req,res)=>{
           wasTrialQuote=state.trialQuoteState,wasStreak=state.streakState,wasPromotionBuyer=state.promotionBuyer,
           wasBankAvailability=state.bankAvailabilityState;
         const now=Date.now();
+        // Resolve linked reminder/showcase options before validating the prospective scenario.
+        const noticeDraft={...state};
+        selectImportantNotice(noticeDraft,update,locale);
         const optionChanges=Object.fromEntries(Object.entries(demoOptions)
           .filter(([key,options])=>!['promotionRewardState','homeDisplayState','jobsBaseState','supportReadbackState','orderTopupState','trialOriginalPurchaseState'].includes(key)
             &&options.some(([value])=>value===update[key]))
@@ -318,6 +328,9 @@ const server=http.createServer(async(req,res)=>{
           ? planDemoOrderTopupScene(url,locale,projected,now,checkoutFlow,scene,owner)
           : null;
         if(topupPlan?.failure)return reply(409,topupPlan.failure);
+        const reviewPlan=update.importantNoticeState==='review'
+          ? planDemoOrderTopupScene(url,locale,projected,now,checkoutFlow,'finance-review',owner) : null;
+        if(reviewPlan?.failure)return reply(409,reviewPlan.failure);
         if(update.reset){
           const {accountCreatedAt,supportConversationSequence}=state;
           for(const key of Object.keys(state))delete state[key];
@@ -352,6 +365,7 @@ const server=http.createServer(async(req,res)=>{
         if(['legacy','immediate','delayed','unfrozen','manual','disabled'].includes(update.referralRewardConfigState))
           state.referralRewardConfigState=update.referralRewardConfigState;
         Object.assign(state,optionChanges);
+        if('importantNoticeState' in optionChanges)state.importantNoticeSample=noticeDraft.importantNoticeSample;
         if(update.failNextWelcomeGiftRead===true)state.failNextWelcomeGiftRead=true;
         if('withdrawQuoteState' in optionChanges)state.withdrawQuoteChangeConsumed=false;
         if('payoutAddressReadState' in optionChanges){
@@ -520,6 +534,11 @@ const server=http.createServer(async(req,res)=>{
           const payment=checkoutFlow?.seedRemoteOrderPayment(url.origin);
           if(payment&&payment.status!==200)throw Object.assign(new Error(payment.message),{status:payment.status});
         }
+        if(reviewPlan){
+          const result=applyDemoOrderTopupScene(url,state,now,checkoutFlow,'finance-review',reviewPlan);
+          if(result.status!==200)return sendJson(res,result.body,result.status);
+          state.importantNoticeSample.orderNo=result.body.data.orderNo;
+        }
         if(selectTopup){
           const result=applyDemoOrderTopupScene(url,state,now,checkoutFlow,scene,topupPlan);
           if(result&&result.status!==200)orderTopupFailure={status:result.status,message:result.body.message};
@@ -648,6 +667,13 @@ const server=http.createServer(async(req,res)=>{
       const conversationDelete=req.method==='DELETE'&&/^\/api\/app\/support\/conversations\/DEMO-SUPPORT-\d+$/.test(url.pathname);
       const notificationDelete=req.method==='DELETE'&&/^\/api\/notifications\/[^/]+$/.test(url.pathname);
       if(notificationDelete&&!previewAccountId(state,req.headers))return sendJson(res,{code:401,message:'AUTH_REQUIRED',data:null},401);
+      const noticePath=importantNoticePath.exec(url.pathname);
+      if(noticePath&&req.method===(noticePath[2]?'POST':'GET')){
+        const account=previewAccountId(state,req.headers);
+        if(!account)return sendJson(res,{code:401,message:'AUTH_REQUIRED',data:null},401);
+        const data=importantNoticeResponse(state,account,noticePath,url.searchParams.get('locale')??locale);
+        return sendJson(res,{code:0,message:'OK',data});
+      }
       const strongReminderOpen=req.method==='POST'&&strongReminderOpenedPath.test(url.pathname);
       const genesisPurchase=req.method==='POST'&&url.pathname==='/api/genesis/purchase';
       if(req.method!=='GET'&&!genesisPurchase&&!securityRevoke&&!realtimeTicket&&!trialWrite&&!computeWrite&&!conversationDelete&&!notificationDelete&&!strongReminderOpen&&!modeledWrite.test(url.pathname)&&!withdrawalRequest&&!modeledBankWrite&&!modeledBankTopup&&url.pathname!=='/api/legal/risk-disclosure/acknowledgment')return sendJson(res,{code:409,message:'该演示操作尚未配置，请使用外侧面板切换状态',data:null},409);

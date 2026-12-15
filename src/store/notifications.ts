@@ -29,6 +29,7 @@ export interface Notification {
   readAt: number | null;
   deletable?: boolean;
   earning?: NotificationEarning;
+  noticeNo?: string;
 }
 export type NotificationDeleteResult = "removed" | "protected" | "failed" | "skipped";
 export interface PushInput { id?: string; kind: NotifKind; priority?: NotifPriority; title: string; body?: string; ctaLabel?: string; ctaHref?: string; }
@@ -109,6 +110,7 @@ export const useNotifications = defineStore("notifications", () => {
         body: item.body || undefined, ctaLabel: item.ctaLabel || undefined, ctaHref: item.ctaHref || undefined,
         ts: item.createdAt, readAt: item.readAt, deletable: item.deletable,
         ...(item.earning && { earning: item.earning }),
+        ...(item.noticeNo && { noticeNo: item.noticeNo }),
       };
     });
     const ids = new Set(next.map(item => item.id));

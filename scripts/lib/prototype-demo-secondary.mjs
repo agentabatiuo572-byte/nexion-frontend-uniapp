@@ -191,7 +191,7 @@ export function demoWithdrawals(state, now = Date.now(), user = demoWithdrawalUs
         amount: 100, netReceive: 99, fee: 1, status, at: (i===0?demoWithdrawalLimitSampleAt(state):null)??sampleAt-(i+2)*day,
         holdUntil: i===0?(demoWithdrawalLimitSampleAt(state)??sampleAt-day):sampleAt-day };
     }));
-  const payoutDateOrders = history ? [] : demoPayoutDateOrders(state, sampleAt);
+  const payoutDateOrders = history ? [] : demoPayoutDateOrders(state, sampleAt, user);
   const chainRows = [...payoutDateOrders, ...chainOrders].map(({ at, holdUntil = at, riskRoute, ...order }) => ({
     ...order, targetAddress: `0x${'1'.repeat(40)}`, chain: 'USDT-BEP20',
     holdUntil: new Date(holdUntil).toISOString(), createdAt: new Date(at).toISOString(),

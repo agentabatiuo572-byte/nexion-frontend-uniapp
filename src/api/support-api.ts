@@ -232,7 +232,8 @@ function parseCurrentAdvisor(value: unknown): CurrentAdvisor {
       || !["UNBOUND", "ASSIGNED", "ADVISOR_DISABLED"].includes(String(assignmentState))
       || !["UNBOUND", "DISABLED", "BUSY", "UNKNOWN"].includes(String(availability))
       || (assignmentState === "UNBOUND" && (assignmentId !== null || currentAdvisorId !== null || currentAdvisorName !== null || availability !== "UNBOUND"))
-      || (assignmentState !== "UNBOUND" && (!assignmentId || !currentAdvisorId || !currentAdvisorName))) invalid("SUPPORT_ADVISOR_RESPONSE_INVALID");
+      || (v.currentAdvisorName != null && typeof v.currentAdvisorName !== "string")
+      || (assignmentState !== "UNBOUND" && (!assignmentId || !currentAdvisorId))) invalid("SUPPORT_ADVISOR_RESPONSE_INVALID");
   const avatar = v.currentAdvisorAvatar ?? (v.avatarAssetId == null ? undefined
     : { assetId: v.avatarAssetId, version: v.avatarVersion ?? 0 });
   const currentAdvisorAvatar = avatar == null ? undefined : parseSenderAvatar(avatar, "SUPPORT_ADVISOR_RESPONSE_INVALID");

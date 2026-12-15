@@ -21,6 +21,7 @@ import { teamGuidesDemo } from './prototype-demo-team-guides.mjs';
 import { auxiliaryDemo, demoCurrentTaskSample, recordDemoTaskCancellation } from './prototype-demo-auxiliary.mjs';
 import { ambassadorDemo } from './prototype-demo-ambassador.mjs';
 import { supportDemo } from './prototype-demo-support.mjs';
+import { importantNoticeRows, importantNoticeScenes } from './important-notice-preview-fixture.mjs';
 import { stakingDemo } from './prototype-demo-staking.mjs';
 import { demoEarningBillRefs, demoEarningCredits, demoNotificationPage, demoNotifications, demoReceiptTodayByDevice, demoWithEarningReceiptTasks } from './prototype-demo-notifications.mjs';
 import { accountDemo, accountDeletionWallet, demoCatalogLanguage } from './prototype-demo-account.mjs';
@@ -133,6 +134,7 @@ Object.assign(demoDefaults,{
   genesisShowcaseState:'hidden',
   genesisHolderAccount:null,
   strongReminderState:'none',
+  importantNoticeState:'none',
   inviteCodeRequiredState:'legacy',
   welcomeGiftState:'not-found',
   referralRewardConfigState:'legacy',
@@ -146,6 +148,7 @@ Object.assign(demoDefaults,{
 export const demoOptions = {
   genesisShowcaseState:[['hidden','隐藏'],['teaser','预告（市场未开放）'],['open','开放']],
   strongReminderState: strongReminderScenes,
+  importantNoticeState: importantNoticeScenes,
   inviteCodeRequiredState: [['legacy','字段未交付'], ['off','邀请码选填'], ['on','邀请码必填'], ['stale','配置选填 · 建号要求邀请码']],
   accountDeletionState:[['follow','跟随原场景'],['usdt','注销·USDT 余额'],['nex','注销·UVT 余额'],['locked','注销·锁定金额'],['withdrawal','注销·提现处理中'],['clear','注销·零余额无历史'],['history','注销·有历史（CONFIRMED 提现／CREDITED 充值，完成注销目前被 BUG-409 拦下）'],['blocked-funds','注销受阻·资金或订单未结清'],['blocked-unavailable','注销受阻·当时无法核实财务状态'],['blocked-unknown','注销受阻·未知原因'],['blocked-operator','注销受阻·运营拒绝'],['read-error','注销·余额读取失败'],['withdrawal-error','注销·提现读取失败']],
   scopeState:[['normal','常规网页业务'],['mixed','隐藏手机占槽 / 手机商品任务 / 质押增益 / 置换来源含手机'],['review','范围复核：Mobile 硬件 / SHARE / iPhone15 / 手机号任务']],
@@ -2359,7 +2362,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       const device=demoFixture(new URL('/api/devices/earnings',url.origin),locale,state,request).devices[0];
       const orders=demoAccountOrders(url,locale,state,now);
       const order=orders.find(item=>item.orderNo==='DEMO-ORDER-002')??orders.find(item=>item.paymentStatus==='PAID');
-      return demoNotifications(locale,state,now,device,order,demoCreditedDeposit(state));
+      const notices=importantNoticeRows(state,previewAccountId(state,request.headers?.()??{}));
+      return demoNotifications(locale,state,now,device,order,demoCreditedDeposit(state),notices);
     };
     if(pathname==='/api/notifications')return demoNotificationPage(notificationRows(),url.searchParams,{
       includeActionableUnread:state.fleetState!=='earning-credit',

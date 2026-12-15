@@ -140,6 +140,7 @@ import { conversationSendLimiter } from "@/lib/send-limiter";
 import { MESSAGE_MAX_LENGTH, normalizeMessageText } from '@/lib/message-length-policy';
 import { h5DevicePreviewStatusBarHeight } from "@/lib/device-preview";
 import { useStrongReminder } from "@/store/strong-reminder";
+import { useImportantNotice } from "@/store/important-notice";
 import { useConversations, type CategoryRefreshOutcome, type HumanComposer } from "@/store/conversations";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
@@ -777,6 +778,8 @@ onLoad((q) => {
 // onShow fires on first open AND on navigateBack re-reveal; onHide fires when a
 // forward navigateTo hides this page.
 onShow(() => {
+  // This blocked page has no AppChassis to announce its route.
+  useImportantNotice().blockedPageShown();
   measureTopOverlay();
   pageVisible = true;
   if (!reminderEntryCaptured) {

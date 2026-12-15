@@ -274,14 +274,14 @@ export function takeNavigationParameters(path: string, identifiers: readonly str
   return params;
 }
 
-function runNavigationChain(attempts: NavigationAttempt[]): Promise<boolean> {
+function runNavigationChain(attempts: NavigationAttempt[], quiet: boolean): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false;
     let cursor = 0;
     const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
-      if (!ok) reportNavigationFailure();
+      if (!ok && !quiet) reportNavigationFailure();
       resolve(ok);
     };
     const attemptNext = () => {
@@ -329,9 +329,10 @@ export function genesisShowcaseRouteUnavailable(href: string): boolean {
     && useGenesisConfig().showcaseState !== "open";
 }
 
-export function navTo(href: string): Promise<boolean> {
-  if (hasCheckoutLeaveGuard()) return requestCheckoutLeave().then(allowed=>allowed?performNavTo(href):false);
-  return performNavTo(href);
+export function navTo(href: string, { quiet = false } = {}): Promise<boolean> {
+  const navigate = () => performNavTo(href, false, quiet);
+  if (hasCheckoutLeaveGuard()) return requestCheckoutLeave().then(allowed => allowed ? navigate() : false);
+  return navigate();
 }
 
 /** Keep the reminder's origin in the stack, after any checkout or dialog guard. */
@@ -340,13 +341,13 @@ export async function navPushFromReminder(href: string, current: () => boolean):
   return performNavTo(href, true);
 }
 
-function performNavTo(href: string, pushOnly = false): Promise<boolean> {
+function performNavTo(href: string, pushOnly = false, quiet = false): Promise<boolean> {
   // A transient Home offer must never remain above the destination page and
   // steal its first tap. Persistent cooldown state is intentionally untouched;
   // this only arbitrates the in-memory overlay before navigation.
   closeTransientNavigationSheets();
   if (!isUsableNavigationHref(href)) {
-    reportNavigationFailure();
+    if (!quiet) reportNavigationFailure();
     return Promise.resolve(false);
   }
   const { url, tab } = toUniRoute(href);
@@ -356,17 +357,17 @@ function performNavTo(href: string, pushOnly = false): Promise<boolean> {
   pendingNavigationQuery = question < 0 ? null : { path: url.slice(0, question), query: url.slice(question) };
   const queryForThisNavigation = pendingNavigationQuery;
   const push: NavigationAttempt = (success, fail) => uni.navigateTo({ url, success, fail });
-  const result = pushOnly ? runNavigationChain([push]) : tab
-    ? runNavigationChain([
+  const result = runNavigationChain(pushOnly ? [push] : tab
+    ? [
       (success, fail) => uni.reLaunch({ url, success, fail }),
       (success, fail) => uni.redirectTo({ url, success, fail }),
       push,
-    ])
-    : runNavigationChain([
-    push,
-    (success, fail) => uni.redirectTo({ url, success, fail }),
-    (success, fail) => uni.reLaunch({ url, success, fail }),
-  ]);
+    ]
+    : [
+      push,
+      (success, fail) => uni.redirectTo({ url, success, fail }),
+      (success, fail) => uni.reLaunch({ url, success, fail }),
+    ], quiet);
   return result.then((ok) => {
     if (!ok && pendingNavigationQuery === queryForThisNavigation) pendingNavigationQuery = null;
     return ok;

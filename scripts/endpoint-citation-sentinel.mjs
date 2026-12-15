@@ -297,6 +297,7 @@ const LEDGER = {
   "/api/device/:param/deactivate": "TBD-NAME: 设备实例停用命令;后端 E3 用户设备契约已实现,前端 PRD 待同步",
   "/api/app/support": "TBD-NAME: 同上(工单读写)",
   "/api/app/support/realtime-ticket": "BACKEND: ConversationSocketTicketController POST, one-time 30s USER ticket; M3-会话实时通信契约 §1",
+  "/api/app/important-notice": "PRD: uvel-docs handoffs/2026-10-28/backend/important-notice-popup-20261215/PRD.md §7.4;BACKEND: AppImportantNoticeController，待处理弹窗、按编号读取、已弹出和已点按钮上报",
   "GET /api/app/support/conversation-management": "PRD: PRD/UVEL_客服会话连续性与用户侧清空_20261027.md「APP 与正式后端能力契约」;BACKEND: AppConversationManagementController#management，用户侧清空能力和持久边界读取",
   "DELETE /api/app/support/conversations/:param": "PRD: PRD/UVEL_客服会话连续性与用户侧清空_20261027.md「APP 与正式后端能力契约」;BACKEND: AppConversationManagementController#clear，按账号与客服推进 USER_VIEW 清空边界",
   "GET /api/app/support/strong-reminder": "PRD/UVEL_客服强提醒_20261204.md §6（后端 B226）",

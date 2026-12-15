@@ -15,9 +15,11 @@
 
 <script setup lang="ts">
 import { computed, type CSSProperties } from "vue";
+import { onShow } from "@dcloudio/uni-app";
 import DeviceHomeIndicator from "@/components/device/device-home-indicator.vue";
 import DeviceStatusBar from "@/components/device/device-status-bar.vue";
 import { h5DevicePreviewStatusBarHeight } from "@/lib/device-preview";
+import { useImportantNotice } from "@/store/important-notice";
 
 const props = withDefaults(defineProps<{
   topInset?: number;
@@ -26,6 +28,8 @@ const props = withDefaults(defineProps<{
   topInset: 0,
   reserveBottom: true,
 });
+// These blocked pages have no AppChassis to announce their route.
+onShow(() => { useImportantNotice().blockedPageShown(); });
 const BOTTOM_SAFE_PADDING = "var(--nx-overlay-safe-bottom)";
 
 const statusBarHeight = computed(() => {
