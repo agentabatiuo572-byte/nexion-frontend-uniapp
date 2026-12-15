@@ -326,6 +326,8 @@ const server=http.createServer(async(req,res)=>{
           state.promotionBuyer='sponsored-new';
           state.walletGiftReleaseBlocked=update.walletGiftReleaseBlocked===true;
         }
+        // API-only empty catalog, independent of the account's devices and wallet.
+        if(update.catalogState==='empty')state.catalogState='empty';
         // API-only samples lacking a confirmed negative state in the legacy response.
         if(update.paymentState==='usdt-legacy-unknown')state.paymentState=update.paymentState;
         if(update.withdrawNetworksState==='legacy-unknown')state.withdrawNetworksState=update.withdrawNetworksState;
@@ -482,7 +484,7 @@ const server=http.createServer(async(req,res)=>{
           if(!checkoutFlow||!accountId||accountId!==demoPurchasingAccountId(state))
             return sendJson(res,{code:409,message:'PREVIEW_TRADEIN_RECOVERY_ACCOUNT_REQUIRED',data:null},409);
           const {entries,command}=demoTradeinRecovery(tradeinRecoverySelection,accountId,scenarioId(),(pathname,body)=>
-            fixtureFor(new URL(pathname,url.origin),{method:()=>body?'POST':'GET',postDataJSON:()=>body,headers:()=>({})}),update.tradeinQuoteChanged===true);
+            fixtureFor(new URL(pathname,url.origin),{accountId,method:()=>body?'POST':'GET',postDataJSON:()=>body,headers:()=>({})}),update.tradeinQuoteChanged===true);
           // Submitted wallet trade-ins already had a PIN. Enter 246810 manually on resume unless one was set earlier.
           const pin=checkoutFlow.pin.state;
           if((tradeinRecoverySelection==='tradein-unpaid'||tradeinRecoverySelection==='tradein-pending')&&pin.password===null){
@@ -559,6 +561,7 @@ const server=http.createServer(async(req,res)=>{
       const page=req.headers['x-preview-scenario'];
       if(page&&page!==scenarioId())return refuseStale();
       if((url.pathname==='/api/legal/risk-disclosure/current'||url.pathname==='/api/legal/risk-disclosure/acknowledgment'
+        ||(req.method==='GET'&&(url.pathname==='/api/store/catalog'||url.pathname==='/api/store/purchase-eligibility'))
         ||url.pathname==='/api/stakes'||url.pathname==='/api/stakes/open-status')
         &&!previewAccountId(state,req.headers))return sendJson(res,{code:401,message:'AUTH_REQUIRED',data:null},401);
       if(req.method==='GET'&&url.pathname==='/auth/users/oauth/provider/linked'){
