@@ -166,7 +166,7 @@
 import NxRefresher from "@/components/nx-refresher.vue";
 import { rememberGlassNavigation, consumeGlassNavigation } from "@/lib/liquid-glass-core";
 import { ref, readonly, computed, watch, onMounted, onUnmounted, inject, provide, getCurrentInstance, shallowRef, type ComputedRef } from "vue";
-import { CHASSIS_QUERY_SCOPE, CHASSIS_SCROLLING } from "@/composables/use-loops-in-view";
+import { CHASSIS_QUERY_SCOPE, CHASSIS_SCROLLING, importantNoticeVisibleKey } from "@/composables/use-loops-in-view";
 import { checkoutKeepResumeKey, openCheckoutCapacityProgressKey, reportCheckoutKeepResumeKey } from "@/components/checkout/checkout-keep-resume";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import BrandLockup from "@/components/brand-lockup.vue";
@@ -187,7 +187,6 @@ import PendingCheckoutBar from "@/components/pending-checkout-bar.vue";
 import StrongReminderBar from "@/components/support/strong-reminder-bar.vue";
 import StrongReminderDialog from "@/components/support/strong-reminder-dialog.vue";
 import ImportantNoticeDialog from "@/components/important-notice-dialog.vue";
-import { importantNoticeVisibleKey } from "@/composables/use-important-notice-dialog";
 import { useStrongReminder } from "@/store/strong-reminder";
 import TradeinSheets from "@/components/tradein-sheets.vue";
 import LuckySpinSheet from "@/components/lucky-spin-sheet.vue";

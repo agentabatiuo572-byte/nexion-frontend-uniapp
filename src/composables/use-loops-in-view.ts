@@ -5,6 +5,8 @@ import { useScrollGrowProgress } from "./use-scroll-grow-progress";
 
 /** The chassis's own scrolling state, for one-shot motion that must not start mid-scroll (NxTickNumber). */
 export const CHASSIS_SCROLLING: InjectionKey<Readonly<Ref<boolean>>> = Symbol("chassis-scrolling");
+/** True while the important-notice dialog covers this chassis: loops under its blurred scrim stand still (03 §3.5). */
+export const importantNoticeVisibleKey: InjectionKey<Readonly<Ref<boolean>>> = Symbol("important-notice-visible");
 /** The page's own chassis, to scope uni.createSelectorQuery().in(...) to it: without a scope uni searches the page it
  *  takes as current, which after a browser back on H5 can be the page just left, so nothing on screen is found. */
 export const CHASSIS_QUERY_SCOPE: InjectionKey<ComponentPublicInstance> = Symbol("chassis-query-scope");
@@ -59,6 +61,7 @@ export function useLoopsInView(selector: string) {
   }, { flush: "post" });
   onUnmounted(() => { nativeObserver?.disconnect(); nativeObserver = null; });
   const pageVisible = usePageVisible();
-  const running = computed(() => pageVisible.value && (domObserver ? inView.value : nativeInView.value));
+  const covered = inject(importantNoticeVisibleKey, null);
+  const running = computed(() => pageVisible.value && !covered?.value && (domObserver ? inView.value : nativeInView.value));
   return { elRef, running };
 }

@@ -1,10 +1,8 @@
-import { computed, shallowRef, watch, type InjectionKey, type Ref } from "vue";
+import { computed, shallowRef, watch } from "vue";
 import { useAdvisorAvatars, type AdvisorAvatar } from "./use-advisor-avatars";
 import { useConversations } from "@/store/conversations";
 import { useImportantNotice } from "@/store/important-notice";
 import { useLocaleStore } from "@/store/locale";
-
-export const importantNoticeVisibleKey: InjectionKey<Readonly<Ref<boolean>>> = Symbol("important-notice-visible");
 
 /** Only the visible chassis renders and acknowledges a notice. Retained pages own no avatar requests. */
 export function useImportantNoticeDialog(active: () => boolean) {
