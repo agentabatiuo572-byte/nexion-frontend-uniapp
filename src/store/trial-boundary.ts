@@ -8,7 +8,7 @@ import type { TrialConfig } from "./trial-config";
  * 所有「现在这一刻试用机器该处于什么状态」的判定收敛到 `resolveTrialAt` 一个纯函数,
  * poll / convert / eligibility / 影子累计全部改调它,任何调用点不得再自行比对边界。
  *
- * Invariant rules (每条都有 scripts/selfcheck-trial-boundary.mjs 固定靶):
+ * 试用状态判定规则
  *  1. 级联:一次调用走完所有已越过的边界(active→grace→ended 一口气),不再一格一停
  *     —— 离线跨过宽限期很久的用户,第一次 resolve 就落到 ended(P0:越界转化关死)。
  *  2. 冻结窗口:影子累计上限 = 用户 start() 时冻结的 `expiresAt − startedAt`,
@@ -19,8 +19,7 @@ import type { TrialConfig } from "./trial-config";
  *  5. 终态不可变:converted / ended(以及 none)原样返回同一引用,一个字段都不动
  *     —— 调用方以 `resolved !== row` 判断是否需要落盘。
  *
- * 纯函数、零 vue/pinia/uni 依赖 —— scripts/selfcheck-trial-boundary.mjs 直接以
- * node 执行本模块跑全迁移矩阵固定靶(与 deposits-core.ts 同模式)。
+ * 与 deposits-core.ts 一样，本模块使用纯函数，不依赖 vue/pinia/uni。
  */
 
 export type TrialStatus = "none" | "active" | "grace" | "ended" | "converted";

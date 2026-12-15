@@ -119,8 +119,6 @@ export interface WithdrawalStatusSnapshot {
    * 为什么必须在回查响应里(2026-08-12 两包合并时补):提交即拒是零副作用、不烧 NEX,
    * 所以退还只可能发生在**提交之后** —— 而提交之后客户端唯一的信息入口就是这个回查面。
    * 这个面此前只回 5 个字段,于是「退款证据」永远到不了客户端,冲正分录一次都不会触发。
-   * 包 z8 预先把这条判据焊进 selfcheck-withdraw-nex-refund ⑪(本仓一旦出现状态回查面而
-   * 响应不带该字段即判红),合并当天如期报警 —— 本段就是补那一半。
    *
    * 两个字段是同一件事实的两个面,**成对**取:缺其一时冲正行的日期会掉回「客户端得知的此刻」。
    * null = 服务端没给(不是「没退」);值域校验与「退得比烧的多」的拒绝收在消费点一处。
@@ -704,7 +702,7 @@ function canonicalRiskRoute(route: string): WithdrawalRiskRoute {
  * 单据永久停在「处理中」—— 那正是本包 §Why 第 2 条要消灭的缺陷,不能自己再造一个。
  * 回落到 `other`(闭集里本来就有的兜底档)用户看到的是通用话术 + 客服出口,是诚实降级。
  *
- * 漂移的**预防**在机器门(withdraw-terminal-reason-parity),不在运行期抛异常。
+ * 运营后台调整原因码时须同步更新这里的映射，运行时遇到未知值仍回落到 `other`。
  */
 function canonicalTerminalReason(value: string): WithdrawalTerminalReason {
   switch (value.trim().toUpperCase()) {
@@ -771,15 +769,9 @@ export function toCanonicalWithdrawal(
     // 提交回执上它**几乎恒为 0** —— 提交那一刻就被拒的单按规格是「零副作用、不烧 NEX」,
     // 没 NEX 可退。真正会带非 0 值的是**状态回查**端点。
     //
-    // 🔴 **别指望那条端点会自动带上这个字段**(2026-08-11 独立审计当场证伪了我上一版的断言)。
-    // 上一版这里写的是「那条端点复用本函数,字段自然跟着走,届时无需再改这里」——
-    // 而回查端点已经在并行包 z7 里写完了:它有**自己的**响应类型与解析器
-    // (`WithdrawalStatusSnapshot` / `parseStatusSnapshot`),只回 withdrawalNo/status/
-    // confirmedAt/terminalReason/retriable 五个字段,**不经过本函数**,也就不带 `nexRefunded`。
-    // 两包各自合入主线后,这条冲正照样一次都不会触发 —— 与本包声称修好的缺陷完全同形。
-    // 我把「另一层会配合」当成了事实写进注释,这正是本包审计出的根因。
-    // 现状与需要谁做什么,见 HANDOFF U-9;跨包判据由 `selfcheck-withdraw-nex-refund.mjs`
-    // 的「回查响应字段 ⊇ 冲正判据字段」一格盯着。
+    // 状态回查另有响应类型和解析器（WithdrawalStatusSnapshot / parseStatusSnapshot）。
+    // 旧版回查只返回五个字段，遗漏退款信息，导致无法生成冲正分录（HANDOFF U-9）。
+    // 回查响应也必须提供冲正所需的退款金额和发生时间。
     nexRefunded: submission.nexRefunded,
     // 🔴 时刻与金额**必须一起带出**:账单页按 `ts` 分月分组,冲正行只有拿到退款发生的时刻
     // 才落得进正确那个月。少带它,冲正行就只能盖提交时刻 —— 7 月提交、8 月退还会显示成 7 月的事

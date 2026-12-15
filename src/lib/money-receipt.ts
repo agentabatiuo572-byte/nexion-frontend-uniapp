@@ -277,7 +277,7 @@ export function postMoneyBillsOnce(drafts: ReceiptDraft[], opts: PostMoneyOption
   //   · 单标签页内的重放(重试 / 自愈补发 / 消费资格失败后再点)——完全可靠,这是本函数的主用途;
   //   · **跨标签页**并发领同一笔 —— 另一页刚写的分录这边看不见,判重会漏,可能发两次。
   // 后者不是本函数引入的:账单表本身走裸 writeAccountRow(无 CAS、无合并),跨标签页
-  // 本来就会丢分录(实测靶 scripts/measure-bills-crosstab-loss.mjs)。
+  // 并发写入可能丢失分录。
   //
   // 🔴 **这是 mock 存储层的已知边界,主人 2026-08-05 拍板不在前端修,由真后端事务解决。**
   //   曾提案把账单并进账户快照做成一次落盘,独立证伪判定不可行(6 条 P0,

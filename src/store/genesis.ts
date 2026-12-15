@@ -1118,7 +1118,6 @@ export const useGenesis = defineStore("genesis", () => {
   //   规格 ② 点名要锁的是「购买 / 挂单」两个**入口**,撤单不在其中。
   //   若关闭态连撤单也拦,用户的席位就被困在一张永远卖不掉的单里,既不能撤回也无人承接
   //   —— 那是拿「停止交易」当借口没收用户的处置权,比漏拦一次严重得多。
-  //   (同理由已登记进机器门 selfcheck-genesis-gate.mjs 的豁免台账,不是漏做。)
   async function cancelListing(tokenId: string | number): Promise<GenesisCommandOutcome> {
     if (remoteApiEnabled) {                                   // 同 listNode:守卫必须在 holdingNo 之前
     const holdingNo = holdingNoByTokenId.value[tokenId];

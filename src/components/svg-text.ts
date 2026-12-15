@@ -20,16 +20,16 @@
 //   · SVG 文字不换行;要换行的长文案请放 SVG 外。
 //   · `ref` 拿到的是**组件实例**不是 DOM 元素(原生 `<text ref>` 给 Element);要元素走 `$el`。13 处现用法都没用 ref。
 //   · 目标端是 H5 + App-vue;小程序端(mp-*)本仓不是目标 —— 那边压根没有内联 SVG,渲染函数组件也不走同一条编译路。
-//   · 机器门:`scripts/svg-text-source-gate.mjs`(svg 内禁 `<text`,本组件只许在 svg 内)+
-//     `scripts/svg-text-render-probe.mjs`(运行时 bbox > 0 · 字号属性未被 CSS 劫持)。
+//   · `scripts/svg-text-source-gate.mjs` 检查 SVG 内禁用原生 `<text`，本组件只能用在 SVG 内。
+//     渲染后文字的包围盒应有正宽高，字号属性不应被 CSS 覆盖。
 import { defineComponent, h } from "vue";
 
 export default defineComponent({
   name: "SvgText",
   inheritAttrs: false,
   setup(_props, { attrs, slots }) {
-    // data-svgtext 是给运行时门认「这条 svg text 是从本组件出来的」的出处标记(scripts/svg-text-render-probe.mjs [count] 只数带标记的,
-    // 否则页面上任何别的 svg 文字都能顶数 —— 独立审计 A2 P0-1)。不影响渲染;attrs 在后,调用方写了同名属性以调用方为准。
+    // data-svgtext 标记本组件生成的文字，便于和页面上的其他 SVG 文字区分。
+    // 标记不影响渲染。attrs 在后，调用方写了同名属性时以调用方为准。
     return () => h("text", { "data-svgtext": "", ...attrs }, slots.default?.());
   },
 });

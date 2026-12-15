@@ -271,6 +271,8 @@ const demoCatalogBadges = [
   {badge:'Flagship',badgeKind:'flagship'},
   {badge:'Low barrier',badgeKind:'lowBarrier'},
 ];
+// LC2 catalog seed in skuDefinitions order. Java projects hashrate as plain decimal text.
+const demoHashRates = ['22.1','82.6','104.8','330.4','838.4','0'];
 const demoPromotionGift={orderNo:'DEMO-ORDER-004',activityId:'demo-promo-0',obligationId:'demo-reward-3',productNo:'stellarbox-s1',quantity:1};
 // The paid order keeps the gift terms of its published version even after the live offer changes.
 function promotionDeviceReward(giftName) {
@@ -327,7 +329,7 @@ export function demoProducts(state,origin='http://127.0.0.1:5190') {
     const imageSku=skuDefinitions[variantBase][0];
     return {id,name:state.catalogState==='trial-h2-switched'&&id===previewDefaultTrialSku?'UVELBox S1 Classic':name,tier,price,dailyEarn,dailyEarnNEX,monthlyEstimateUsdt,computePoints:Math.round(price*10),gpu,
       seriesCode:demoSeriesCodes[variantBase],seriesRepresentative:false,
-      vram:share?'not_applicable':vram.replace(/[ ,]/g,''),power:watts?watts+' W':'not_applicable',hashRate:null,
+      vram:share?'not_applicable':vram.replace(/[ ,]/g,''),power:watts?watts+' W':'not_applicable',hashRate:demoHashRates[variantBase],
       tagline:share?'Cloud-hosted share':tier==='Flagship'?'Fully managed rack':'Fully managed device',...demoCatalogBadges[variantBase],imageUrl:new URL('/static/img/products/uvel-pedestal/'+imageSku+'.webp',origin).href,
       videoUrl:null,specDocumentTitle:null,specDocumentUrl:null,phoneDailyEarn:'unavailable',phoneDailyEarnNEX:'unavailable',
       productType:share?'SHARE':'DEVICE',inventoryMode:share?'UNLIMITED':'FINITE',stock,sold:42+index*13+bought,
@@ -1216,6 +1218,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     (state.deviceActivationReceipts??={})[command]={identity,receipt};
     return receipt;
   }
+  const bank=bankDemo(url,state,request);if(bank!==undefined)return bank;
   const milestoneClaim=pathname.match(/^\/api\/points\/milestones\/(\d+)\/claim$/);
   const commandKey=request.headers?.()['idempotency-key']||request.headers?.()['Idempotency-Key'];
   // History uses PENDING for orders without a payment record. Command receipts have no selected rail.
@@ -1275,7 +1278,6 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   }
   const learning=learningDemo(url,state,request);if(learning!==undefined)return learning;
   const account=accountDemo(url,locale,state,request);if(account!==undefined)return account;
-  const bank=bankDemo(url,state,request);if(bank!==undefined)return bank;
   const risk=riskDemo(url,locale,state,request);if(risk!==undefined)return risk;
   const settledTasks=()=>demoSettledTasks(state,state.previewFactsAt);
   if(pathname==='/api/app/home/overview') {
@@ -1337,7 +1339,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     if(state.fleetState==='earning-credit'&&!state.fleetSeed)demoFleetFacts(url,locale,state);
     return demoWalletBills(state,now,state.previewFactsAt,settledTasks(),[...longRefs,...demoEarningBillRefs(state)],giftHoldState,
       [...demoWithdrawalRefundSamples(state).billEntries,
-        ...(purchaseRefundOrder?demoPurchaseRefundBills(purchaseRefundOrder,state.previewFactsAt):[])]);
+        ...(purchaseRefundOrder?demoPurchaseRefundBills(purchaseRefundOrder,state.previewFactsAt):[])],
+      previewAccountId(state,request.headers?.()??{}));
   };
   const referralFacts=(limit=10)=>{
     const rewards=demoReferralLedger(walletBills(),limit);
@@ -1415,7 +1418,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   if(pathname==='/api/store/catalog') {
     const requested=(url.searchParams.get('locale')?.trim()||state.profile?.language||locale).toLowerCase().split(/[-_]/)[0];
     const language=previewInterfaceLanguages(state.interfaceLanguagesState).includes(requested)?requested:'en';
-    return {...authority,source:'nx_product',revision:null,products:empty?[]:products.map(product=>({
+    const revision=empty||!products.length?null:new Date(state.previewFactsAt).toISOString().slice(0,19);
+    return {...authority,source:'nx_product',revision,products:empty?[]:products.map(product=>({
       ...product,tagline:catalogTaglineTranslations[product.id]?.[language]??catalogTaglineFallbacks[product.tagline]?.[language]??product.tagline,
     }))};
   }
@@ -1834,7 +1838,12 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
         item.version=2;
         const reward=promotionDeviceReward(giftName);
         item.rewardRules[0].buyerReward=reward;
-        if(state.promotionRewardType==='gift-discount')item.rewardRules[0].buyerReward={rewardRuleId:reward.rewardRuleId,beneficiaryRole:'BUYER',type:'DISCOUNT_USDT',calculation:'FIXED',amount:'100',disclosure:orderDiscountDisclosure(100)};
+        if(state.promotionRewardType==='gift-discount'){
+          // The campaign title states the same discount as its rule and disclosure.
+          const amount=100;
+          item.rewardRules[0].buyerReward={rewardRuleId:reward.rewardRuleId,beneficiaryRole:'BUYER',type:'DISCOUNT_USDT',calculation:'FIXED',amount:String(amount),disclosure:orderDiscountDisclosure(amount)};
+          item.title={zh:'买 S1，立减 '+amount+' USDT',en:'Buy S1, save '+amount+' USDT',vi:'Mua S1, giảm '+amount+' USDT'};
+        }
       }
       if(i>0){const d=item.rewardRules[0].buyerReward.disclosure;d.deviceName=null;d.title={zh:'购机奖励',en:'Purchase reward',vi:'Thưởng mua hàng'};d.benefitDescription={zh:'领取 '+(i*50)+' UVT',en:'Receive '+(i*50)+' UVT',vi:'Nhận '+(i*50)+' UVT'};item.rewardRules[0].buyerReward=state.promotionRewardType==='discount'&&orderDiscounts[i]?{rewardRuleId:'demo-reward-'+i,beneficiaryRole:'BUYER',type:'DISCOUNT_USDT',calculation:'FIXED',amount:String(orderDiscounts[i]),disclosure:orderDiscountDisclosure(orderDiscounts[i])}:{rewardRuleId:'demo-reward-'+i,beneficiaryRole:'BUYER',type:'UVT',calculation:'FIXED',amount:String(i*50),disclosure:d};}
       // The referral offer also publishes what the inviter gets for each friend's first purchase.
@@ -2164,10 +2173,11 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     return {...authority,source:'server',generatedAt:iso,totalMembers:members.length,directMembers:members.filter(member=>member.layer===1).length,activeMembers:members.filter(member=>member.status==='ACTIVE').length,monthComputePoints:members.reduce((sum,m)=>sum+m.monthComputePoints,0),lifetimeComputePoints:members.reduce((sum,m)=>sum+m.lifetimeComputePoints,0),members,nextCursor};
   }
   if(pathname==='/api/devices/earnings') {
-    const facts=demoFleetFacts(url,locale,state,previewAccountId(state,request.headers?.()??{}));
+    const accountId=previewAccountId(state,request.headers?.()??{});
+    const facts=demoFleetFacts(url,locale,state,accountId);
     const active=facts.devices.filter(device=>device.activatedAt!==null);
     if(state.accountDeletionState==='read-error')throw Object.assign(new Error('DEMO_BALANCE_READ_UNAVAILABLE'),{status:503});
-    const data=base();data.walletUsdt=demoWalletUsdt(state);data.walletNex=demoWalletNex(state,now);data.userJoinedAt=demoH4Account(state).createdAt;
+    const data=base();data.walletUsdt=demoWalletUsdt(state,accountId);data.walletNex=demoWalletNex(state,now);data.userJoinedAt=demoH4Account(state).createdAt;
     data.dailyUsdt=active.reduce((sum,device)=>sum+device.dailyUsdt,0);data.dailyNex=active.reduce((sum,device)=>sum+device.dailyNex,0);
     if(state.fleetState==='earning-credit')data.timezone='Asia/Shanghai';
     data.realizedTodayUsdt=Number(facts.devices.reduce((sum,device)=>sum+(device.todayEarningsUsdt??0),0).toFixed(6));

@@ -294,7 +294,7 @@ export type WithdrawalStatus =
  * `admin-ops/app/components/domain-views/d-tabs/d2-withdrawals.tsx` 的
  * `options: ["RISK_HIT","ADDRESS_RISK","DATA_MISMATCH","USER_CANCELLED","OTHER"]`
  * —— 运营在那个下拉里选什么,用户这边就该看到对应的业务话术。
- * 逐值 parity 由 `scripts/withdraw-terminal-reason-parity.test.mjs` 焊死(两侧任一改动即红)。
+ * 运营后台增删原因码时，须逐项同步本地映射。
  *
  * 🔴 线上名 ≠ 本地名:服务端发 SCREAMING_SNAKE,本地归一成 kebab-case
  * (与 WithdrawalStatus 同套路,归一在 api/withdrawal-api.ts 的 canonicalTerminalReason)。

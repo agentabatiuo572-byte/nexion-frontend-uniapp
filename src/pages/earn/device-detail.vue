@@ -73,7 +73,7 @@
         :title="t.earn.deviceNotFound"
         :desc="t.giftTrial.notOnAccount"
       >
-        <!-- back 按钮独立保留:走查脚本 r7-device-detail-runtime.mjs 按 .nx-device-detail__back 定位它 -->
+        <!-- 找不到设备时的返回按钮，保留 .nx-device-detail__back 作为定位标记。 -->
         <NxButton
           class="nx-device-detail__back"
           variant="secondary"

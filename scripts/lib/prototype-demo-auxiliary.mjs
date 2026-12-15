@@ -10,8 +10,10 @@ const day=86400000;
 const proof={source:'server',sourceEnvironment:'PRODUCTION',runId:''};
 export function recordDemoTaskCancellation(state, assignment, task) {
   const {deviceId,instanceNo,deviceType}=assignment;
-  const {taskNo,startedAt,completableAt,queuedAt}=task;
-  (state.cancelledReplacementTasks??={})[taskNo]={deviceId,instanceNo,deviceType,taskNo,startedAt,completableAt,queuedAt};
+  const {taskNo,startedAt,completableAt,queuedAt,actualDurationSec}=task;
+  (state.cancelledReplacementTasks??={})[taskNo]={deviceId,instanceNo,deviceType,taskNo,startedAt,completableAt,queuedAt,actualDurationSec};
+  // A cancelled job must no longer be eligible for the fleet's automatic settlement.
+  if(state.slotReplacementTasks?.[taskNo]?.completedAt===null)delete state.slotReplacementTasks[taskNo];
 }
 
 export function demoTaskAssignments(state, devices, assignment, cancelledTask) {
@@ -28,15 +30,23 @@ export function demoTaskAssignments(state, devices, assignment, cancelledTask) {
   return [...assignments.values()];
 }
 
+// The opening job is five minutes old when the scenario's fleet and orders are seeded.
+const openingTaskStart=(state,now)=>(state.sampleOrdersAt??state.previewFactsAt??now)-300000;
+
 export function demoCurrentTaskSample(state, device, settlement, now) {
   if(device.id!==settlement?.deviceId||device.activatedAt==null)return null;
   const restartedAt=state.deviceActivations?.[device.id]?.activatedAt;
   const taskNo=restartedAt?`DEMO-TASK-${device.id}-${restartedAt}`:'DEMO-TASK-4';
+  if(state.cancelledReplacementTasks?.[taskNo])return null;
   const retained=state.slotReplacementTasks?.[taskNo];
-  if(retained)return retained.completedAt==null?retained:null;
-  const durationSec=600,startedAt=restartedAt||now-300000;
+  if(retained?.completedAt!=null)return null;
+  // The long-name toggle changes the sample fields without restarting the job.
+  if(retained&&Boolean(retained.simulation)===Boolean(settlement.simulation))return retained;
+  const durationSec=600,deadline=state.slotReplacements?.[device.id]?.taskEndsAt;
+  const startedAt=restartedAt??(deadline!=null?deadline-durationSec*1000:openingTaskStart(state,now));
   return {...settlement,taskNo,durationSec,completedAt:null,postedAt:null,
-    startedAt:new Date(startedAt).toISOString(),completableAt:new Date(startedAt+durationSec*1000).toISOString(),
+    startedAt:retained?.startedAt??new Date(startedAt).toISOString(),
+    completableAt:retained?.completableAt??new Date(startedAt+durationSec*1000).toISOString(),
     ...(settlement.simulation&&{amount:0.031874,simulation:{...settlement.simulation,rewardAmount:'0.031874'}})};
 }
 
@@ -116,32 +126,48 @@ export function auxiliaryDemo(url,locale,state,request,read,walletBills,fleetDev
   // The simulated sample uses the v3 projection on the canonical assignment route.
   if(p==='/api/tasks/assignments'||p==='/api/tasks/v2/assignments') {
     const devices=fleetDevices();
-    const v2=p.includes('/v2/'),settledTasks=demoSettledTasks(state,state.previewFactsAt??now),[settlement]=settledTasks;
+    const v2=p.includes('/v2/');
     const v3=demoHasLongTasks(state);
     if(v2&&(v3||!devices.some(device=>device.activatedAt!==null)))
       throw Object.assign(new Error('COMPUTE_V2_NOT_AVAILABLE'),{status:404});
+    let settledTasks=demoSettledTasks(state,state.previewFactsAt??now);
+    const [settlement]=settledTasks;
+    const activeDevice=devices.find(row=>row.id===settlement?.deviceId);
+    let running=activeDevice&&demoCurrentTaskSample(state,activeDevice,settlement,now);
+    if(running&&(state.computeState??'app')==='app'){
+      // Reuse the fleet's receipt and wallet settlement, including a first read after the deadline.
+      const tasks=state.slotReplacementTasks??={},prior=tasks[running.taskNo];
+      if(prior!==running)tasks[running.taskNo]={...running,receiptId:prior?.receiptId??11+Object.keys(tasks).length};
+      if(Date.parse(running.completableAt)<=now){
+        fleetDevices();
+        settledTasks=demoSettledTasks(state,state.previewFactsAt??now);
+        running=null;
+      }
+    }
     const task=(sample,status)=>{
       const completed=status==='COMPLETED';
       const cancelled=status==='CANCELLED';
       const completedAt=completed?new Date(sample.completedAt).toISOString():null;
-      const startedAt=sample.startedAt??new Date(completed?sample.completedAt-sample.durationSec*1000:now-300000).toISOString();
+      const startedAt=sample.startedAt??new Date(completed?sample.completedAt-sample.durationSec*1000:openingTaskStart(state,now)).toISOString();
+      const elapsed=completed?sample.durationSec:cancelled?(sample.actualDurationSec??300)
+        :Math.max(0,Math.min(sample.durationSec,Math.floor((now-Date.parse(startedAt))/1000)));
       const simulation=cancelled&&sample.simulation?{...sample.simulation,rewardAmount:'0.000000'}:sample.simulation;
       return {...proof,serverCanonical:true,
-        ...((v2||v3)&&{protocolVersion:v3?3:2,queuedAt:v3?startedAt:null,
-          actualDurationSec:v3?(completed?sample.durationSec:300):null,pausedAt:null,pausedSeconds:0,configVersion:v3?sample.configVersion:null,
+        ...((v2||v3)&&{protocolVersion:v3?3:2,queuedAt:v3?(sample.queuedAt??startedAt):null,
+          actualDurationSec:v3?elapsed:null,pausedAt:null,pausedSeconds:0,configVersion:v3?sample.configVersion:null,
           settlementStatus:completed?'POSTED':'NONE',settlementBatchNo:completed?sample.batchNo:null,
           settledAt:completed?new Date(sample.postedAt).toISOString():null}),
         taskNo:sample.taskNo,deviceId:sample.deviceId,taskId:'demo-'+sample.taskClass.toLowerCase(),
         taskName:sample.taskName,taskClass:sample.taskClass,model:sample.model,client:sample.client,
         status,rewardUsdt:cancelled?0:sample.amount,requiredSeconds:sample.durationSec,...simulation,
         startedAt,
-        completableAt:sample.completableAt??completedAt??new Date(now+300000).toISOString(),completedAt,
+        completableAt:sample.completableAt??completedAt??new Date(Date.parse(startedAt)+sample.durationSec*1000).toISOString(),completedAt,
         receiptNo:completed?sample.receiptNo:null,proofNonce:null,proofExpiresAt:null};
     };
     const currentSample=settlement?{...settlement,taskNo:'DEMO-TASK-4',durationSec:600}:null;
     const assignment=device=>{
       const hasSample=device.id===currentSample?.deviceId;
-      const sample=demoCurrentTaskSample(state,device,settlement,now);
+      const sample=hasSample?running:null;
       const completed=settledTasks.filter(job=>job.deviceId===device.id&&state.slotReplacementTasks?.[job.taskNo]);
       const history=hasSample?(settlement.simulation?settledTasks:[...completed,settlement]):[];
       return {deviceId:device.id,instanceNo:device.instanceNo,deviceType:device.deviceType,lockUntil:null,

@@ -19,10 +19,6 @@
 //
 // 🔴 客户端留下的是**报警**:同一套字符串启发式,判错只多打一行 console.error,
 //   判漏就是今天的状态——两个方向都可接受,过滤则不是。
-//   选 console.error 不是随手写的:运行时探针统一用 `scripts/lib/console-origin-filter.mjs`
-//   收集 app console error 并断言 = 0,所以报警一响,既有那批运行时门自动转红。
-//
-// 机器门:`scripts/selfcheck-quest-genesis-tripwire.mjs`(行为固定靶 + 接线 + 反向钉 + 红测)。
 import type { CanonicalQuest } from "@/api/quest-api";
 import { genesisBlockIsKnownUnavailable, type GenesisPurchaseBlock } from "@/store/genesis-config";
 

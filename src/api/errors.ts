@@ -107,8 +107,7 @@ const UNSETTLED_4XX = new Set([408, 409, 425, 429]);
  * 确定 → 作废,下一次是新的一笔意图。**判错的代价是重复出账**,所以未知一律算歧义。
  *
  * 放在这里而不是页面里的两个理由:① 它问的是「这个错误意味着什么」,是接口层的知识;
- * ② 放页面里就只能用字符串匹配当门,而这条判断的每一格都需要拿**真的 ApiError** 去验
- * (`scripts/selfcheck-withdraw-failpaths.mjs` 现在就这么测)。
+ * ② 放在接口层可直接用 ApiError 判断每种失败情形，避免在页面上匹配错误文案。
  *
  * 边界不是推出来的,是用本地假后端(`scripts/dev-stub-backend.mjs` 的 `createdThen504` 档:
  * 先建单、再让网关超时)端到端实测出来的:客户端拿到 `kind:"http" status:504`,
