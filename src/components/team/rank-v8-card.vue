@@ -11,7 +11,7 @@
       <view class="rank-v8-card__id">
         <view class="rank-v8-card__crest" aria-hidden="true">
           <image class="rank-v8-card__rays" :src="RANK_ASSETS.v8Rays" mode="aspectFit" />
-          <TeamRankEmblem class="rank-v8-card__badge" :rank="8" :size="badgeSize" />
+          <TeamRankEmblem class="rank-v8-card__badge" :rank="8" :size="badgeSize" theme="dark" />
         </view>
         <view class="rank-v8-card__copy">
           <text class="rank-v8-card__caption">{{ caption }}</text>
