@@ -311,8 +311,35 @@ export function demoReferralLedger(bills,limit) {
       sourceEnvironment:'PRODUCTION',settledAt:row.createdAt}))};
 }
 
-export function demoWalletUsdt(state) {
-  return accountDeletionWallet(state)?.usdtAvailable??state.walletBalance??(state.dataState==='empty'?0:52800.64);
+// Keep the scenario ledger intact. Only the owner sees a bank reserve, its fee and its refund.
+function walletWithoutOtherBankOrders(state,user) {
+  const hidden=new Set(),own=state.bankDemoByUser?.[user]?.orders;
+  for(const demo of [state.bankDemo,...Object.values(state.bankDemoByUser??{})]){
+    for(const no of Object.keys(demo?.orders??{})){
+      if(own?.[no])continue;
+      hidden.add(no+':USDT:PRINCIPAL').add(no+':USDT:BANK_FEE').add(no+':PAYOUT:USDT:REFUND').add('D2-REFUND-'+no);
+    }
+  }
+  const movements=state.walletMovements??[];
+  if(!hidden.size)return {movements,adjustment:0};
+  let adjustment=0;
+  const visible=[];
+  // balanceAfter reflects posting order, including entries posted in the same millisecond.
+  for(const row of movements){
+    if(hidden.has(row.bizNo)){
+      adjustment=money(adjustment-signed(row));
+    }else if(adjustment&&row.asset==='USDT'&&row.balanceAfter!=null){
+      const balanceAfter=money(row.balanceAfter+adjustment);
+      visible.push({...row,balanceAfter,...(row.balanceAfterExact!=null&&{balanceAfterExact:balanceAfter.toFixed(6)})});
+    }else visible.push(row);
+  }
+  return {movements:visible,adjustment};
+}
+
+export function demoWalletUsdt(state,user) {
+  const balance=accountDeletionWallet(state)?.usdtAvailable??state.walletBalance??(state.dataState==='empty'?0:52800.64);
+  // Internal postings and checkpoints always use the unadjusted ledger.
+  return user===undefined?balance:money(balance+walletWithoutOtherBankOrders(state,user).adjustment);
 }
 
 export const demoHasEarningsHistory=state=>state.dataState!=='empty'
@@ -447,12 +474,12 @@ export function demoPayoutDateOrders(state, now) {
   });
 }
 
-export function demoWalletBills(state,now,seedAt,tasks,longRefs,giftHoldState=null) {
+export function demoWalletBills(state,now,seedAt,tasks,longRefs,giftHoldState=null,user) {
   initializeDemoWalletCheckpoint(state);
   const events=demoCommissionGroups(state,seedAt);
   const commissions=events.filter(event=>['unlocked','withdrawn'].includes(event.status));
   const cooling=events.find(event=>event.kind==='direct_device_earning');
-  const movements=state.walletMovements??[];
+  const {movements}=walletWithoutOtherBankOrders(state,user);
   const posted=new Set(movements.map(row=>row.bizNo));
   const openingMilestones=new Set(state.milestoneClaims??[]);
   if(demoHasOpeningMilestone(state))openingMilestones.add(1);

@@ -51,7 +51,7 @@ export const demoWithdrawalNetworks = state => ({ "bep20-erc20": demoUsdtWithdra
 export const demoPayoutAddressDelayHours = 24;
 export const demoPayoutAddressCooldownDays = 7;
 // The list, eligibility and address writes must read the same per-network address book.
-export function demoPayoutAddresses(state, now = Date.now()) {
+export function demoPayoutAddresses(state, now = Date.now(), user = demoWithdrawalUser(state)) {
   const createdAt = (state.previewFactsAt ?? now) - 8 * day;
   const defaults = state.dataState === 'empty' ? {} : {
     'USDT-BEP20': {
@@ -62,7 +62,7 @@ export function demoPayoutAddresses(state, now = Date.now()) {
       nextChangeAllowedAt: new Date(createdAt + demoPayoutAddressCooldownDays * day).toISOString(),
     },
   };
-  return Object.values({ ...defaults, ...state.bankDemo?.addresses }).map(row => ({ ...row, changePending: Date.parse(row.effectiveAt) > now }));
+  return Object.values({ ...defaults, ...state.bankDemoByUser?.[user]?.addresses }).map(row => ({ ...row, changePending: Date.parse(row.effectiveAt) > now }));
 }
 export function demoWithdrawalPolicy(state, facts) {
   const j1Closed = state.bankAvailabilityState === 'j1-closed';
@@ -103,7 +103,7 @@ function demoWithdrawalRisk(policy, chain, amount) {
   return { complianceReviewRequired, complianceHoldApplies, complianceHoldDays, strongReview, smallAmountEligible, fastLaneApplied };
 }
 
-function demoWithdrawalEligibility(state, input, now, facts, policy) {
+function demoWithdrawalEligibility(state, input, now, facts, policy, user) {
   const chain = String(input?.chain ?? '').trim().toUpperCase();
   const address = String(input?.address ?? '').trim();
   const amount = Number(input?.amount);
@@ -116,7 +116,7 @@ function demoWithdrawalEligibility(state, input, now, facts, policy) {
     } };
   }
 
-  const payout = demoPayoutAddresses(state, now).find(row => row.network === chain && row.status === 'ACTIVE');
+  const payout = demoPayoutAddresses(state, now, user).find(row => row.network === chain && row.status === 'ACTIVE');
   const { strongReview, fastLaneApplied, complianceReviewRequired, complianceHoldApplies, complianceHoldDays } = demoWithdrawalRisk(policy, chain, amount);
   const riskReasons = [];
   if (complianceReviewRequired) riskReasons.push('H1_COMPLIANCE_REVIEW_REQUIRED');
@@ -220,11 +220,11 @@ export function submitDemoWithdrawal(state, user, frozen) {
   if (frozen.policyVersion !== policy.policyVersion) {
     return reject(409, 'WITHDRAWAL_POLICY_VERSION_CONFLICT', { policyVersion: policy.policyVersion });
   }
-  if (demoBankWithdrawalIntent(state, now)) return reject(409, 'BANK_WITHDRAWAL_UNRESOLVED_INTENT');
+  if (demoBankWithdrawalIntent(state, now, user)) return reject(409, 'BANK_WITHDRAWAL_UNRESOLVED_INTENT');
 
   const { rejection } = demoWithdrawalEligibility(state, {
     amount: frozen.amount, chain: frozen.network, address: frozen.address,
-  }, now, facts, policy);
+  }, now, facts, policy, user);
   if (rejection) return reject(rejection === 'WITHDRAWAL_MIN_AMOUNT_NOT_MET' ? 422 : 409, rejection);
 
   const fees = withdrawalFeeBreakdown(frozen, policy, demoWalletNex(state, now));
@@ -297,7 +297,7 @@ const repurchaseProof = { ...proof, source: "nx_repurchase_product + nx_config_i
     if (typeof input?.policyVersion !== 'string' || input.policyVersion.trim() !== policy.policyVersion) {
       refuse(409, 'WITHDRAWAL_POLICY_VERSION_CONFLICT', { policyVersion: policy.policyVersion });
     }
-    return demoWithdrawalEligibility(state, input, now, facts, policy).view;
+    return demoWithdrawalEligibility(state, input, now, facts, policy, user).view;
   }
   if (p === "/api/payout-addresses" && method === 'GET') {
     if (state.payoutAddressInitialRead) {
@@ -307,7 +307,7 @@ const repurchaseProof = { ...proof, source: "nx_repurchase_product + nx_config_i
       state.payoutAddressReadFailures -= 1;
       refuse(503, 'PAYOUT_ADDRESS_READ_UNAVAILABLE');
     }
-    return { ...proof, addresses: demoPayoutAddresses(state, now), serverNowEpochMs: now, changeCooldownDays: demoPayoutAddressCooldownDays, effectiveDelayHours: demoPayoutAddressDelayHours, inFlightWithdrawalBlocked: true };
+    return { ...proof, addresses: demoPayoutAddresses(state, now, user), serverNowEpochMs: now, changeCooldownDays: demoPayoutAddressCooldownDays, effectiveDelayHours: demoPayoutAddressDelayHours, inFlightWithdrawalBlocked: true };
   }
   if (p === "/api/app/payments/config") return { ...proof, source: "nx_vietqr_config", vietQr: { ...bankConfig, enabled: state.topupChannels !== "bank-off" } };
   if (p === "/api/app/payments/fx-quote") {

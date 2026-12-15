@@ -270,6 +270,8 @@ const demoCatalogBadges = [
   {badge:'Flagship',badgeKind:'flagship'},
   {badge:'Low barrier',badgeKind:'lowBarrier'},
 ];
+// LC2 catalog seed in skuDefinitions order. Java projects hashrate as plain decimal text.
+const demoHashRates = ['22.1','82.6','104.8','330.4','838.4','0'];
 const demoPromotionGift={orderNo:'DEMO-ORDER-004',activityId:'demo-promo-0',obligationId:'demo-reward-3',productNo:'stellarbox-s1',quantity:1};
 const catalogTaglineTranslations = {
   'stellarbox-pro': { zh:'全托管设备', vi:'Thiết bị vận hành trọn gói' },
@@ -334,7 +336,7 @@ export function demoProducts(state,origin='http://127.0.0.1:5190') {
     // The phased preset models a valid E1 phase id that has not been reached.
     return {id,name:state.catalogState==='trial-h2-switched'&&id===previewDefaultTrialSku?'UVELBox S1 Classic':name,tier,price,dailyEarn,dailyEarnNEX,monthlyEstimateUsdt,computePoints:Math.round(price*10),gpu,
       seriesCode:demoSeriesCodes[variantBase],seriesRepresentative:false,
-      vram:share?'not_applicable':vram.replace(/[ ,]/g,''),power:watts?watts+' W':'not_applicable',hashRate:null,
+      vram:share?'not_applicable':vram.replace(/[ ,]/g,''),power:watts?watts+' W':'not_applicable',hashRate:demoHashRates[variantBase],
       tagline:share?'Cloud-hosted share':tier==='Flagship'?'Fully managed rack':'Fully managed device',...demoCatalogBadges[variantBase],imageUrl:new URL(machineImage,origin).href,
       videoUrl:null,specDocumentTitle:null,specDocumentUrl:null,phoneDailyEarn:'unavailable',phoneDailyEarnNEX:'unavailable',
       productType:share?'SHARE':'DEVICE',inventoryMode:share?'UNLIMITED':'FINITE',...inventory(id,variantBase,share),
@@ -352,12 +354,14 @@ export function demoProducts(state,origin='http://127.0.0.1:5190') {
   }).map(product=>({...product,imageUrl:state.machineImageState==='missing'||(state.machineImageState==='missing-main'&&product.id==='stellarbox-s1')?null:state.machineImageState==='broken'?new URL('/static/demo-missing-'+product.id+'.webp',origin).href:product.imageUrl}));
   // Lite scope scenarios change the catalog itself, so purchase validation, orders and fleet devices all read the
   // same list: mixed adds a phone SKU, review renames the Pro and adds Mobile Cloud Share and iPhone15.
-  if(state.scopeState==='mixed') products.push({...products[0],...inventory('phone-basic',0,false),purchaseGate:null,seriesCode:null,id:'phone-basic',name:'Phone compute device',price:99,monthlyEstimateUsdt:undefined});
+  const phone=(id,name)=>({...products[0],...inventory(id,0,false),purchaseGate:null,seriesCode:null,id,name,price:99,hashRate:'0',
+    monthlyEstimateUsdt:null,dailyEstimateLowUsdt:null,dailyEstimateHighUsdt:null,dailyEstimateLowNex:null,dailyEstimateHighNex:null});
+  if(state.scopeState==='mixed') products.push(phone('phone-basic','Phone compute device'));
   if(state.scopeState==='review') {
     products.find(p=>p.id==='stellarbox-pro').name='Mobile GPU Server';
     products.push(
       {...products.find(p=>p.productType==='SHARE'),id:'mobile-cloud-share',name:'Mobile Cloud Share'},
-      {...products[0],...inventory('iphone15',0,false),purchaseGate:null,seriesCode:null,id:'iphone15',name:'iPhone15',price:99,monthlyEstimateUsdt:undefined});
+      phone('iphone15','iPhone15'));
   }
   const representatives = new Map();
   for (const product of products) {
@@ -1256,6 +1260,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     (state.deviceActivationReceipts??={})[command]={identity,receipt};
     return receipt;
   }
+  const bank=bankDemo(url,state,request);if(bank!==undefined)return bank;
   const milestoneClaim=pathname.match(/^\/api\/points\/milestones\/(\d+)\/claim$/);
   const commandKey=request.headers?.()['idempotency-key']||request.headers?.()['Idempotency-Key'];
   // History uses PENDING for orders without a payment record. Command receipts have no selected rail.
@@ -1316,7 +1321,6 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   }
   const learning=learningDemo(url,state,request);if(learning!==undefined)return learning;
   const account=accountDemo(url,locale,state,request);if(account!==undefined)return account;
-  const bank=bankDemo(url,state,request);if(bank!==undefined)return bank;
   const risk=riskDemo(url,locale,state,request);if(risk!==undefined)return risk;
   const settledTasks=()=>computeFacts?.postedTasks??demoSettledTasks(state,state.previewFactsAt);
   if(pathname==='/api/app/home/overview') {
@@ -1373,7 +1377,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     const learningBill=demoLongLearningBill(url,state);
     if(learningBill)longRefs.push(learningBill);
     if(state.fleetState==='earning-credit'&&!state.fleetSeed)demoFleetFacts(url,locale,state);
-    return demoWalletBills(state,now,state.previewFactsAt,settledTasks(),[...longRefs,...demoEarningBillRefs(state)],giftHoldState);
+    return demoWalletBills(state,now,state.previewFactsAt,settledTasks(),[...longRefs,...demoEarningBillRefs(state)],giftHoldState,
+      previewAccountId(state,request.headers?.()??{}));
   };
   const referralFacts=(limit=10)=>{
     const rewards=demoReferralLedger(walletBills(),limit);
@@ -1449,7 +1454,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   if(pathname==='/api/store/catalog') {
     const requested=(url.searchParams.get('locale')?.trim()||state.profile?.language||locale).toLowerCase().split(/[-_]/)[0];
     const language=previewInterfaceLanguages(state.interfaceLanguagesState).includes(requested)?requested:'en';
-    return {...authority,source:'nx_product',revision:null,products:empty?[]:products.map(product=>({
+    const revision=empty||!products.length?null:new Date(state.previewFactsAt).toISOString().slice(0,19);
+    return {...authority,source:'nx_product',revision,products:empty?[]:products.map(product=>({
       ...product,tagline:catalogTaglineTranslations[product.id]?.[language]??catalogTaglineFallbacks[product.tagline]?.[language]??product.tagline,
     }))};
   }
@@ -2258,7 +2264,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     const facts=demoFleetFacts(url,locale,state,accountId,computeFacts?.postedTasks);
     const active=facts.devices.filter(device=>device.activatedAt!==null);
     if(state.accountDeletionState==='read-error')throw Object.assign(new Error('DEMO_BALANCE_READ_UNAVAILABLE'),{status:503});
-    const data=base();data.walletUsdt=ownsWallet?demoWalletUsdt(state):0;data.walletNex=ownsWallet?demoWalletNex(state,now):0;data.userJoinedAt=demoH4Account(state).createdAt;
+    const data=base();data.walletUsdt=ownsWallet?demoWalletUsdt(state,accountId):0;data.walletNex=ownsWallet?demoWalletNex(state,now):0;data.userJoinedAt=demoH4Account(state).createdAt;
     data.dailyUsdt=active.reduce((sum,device)=>sum+device.dailyUsdt,0);data.dailyNex=active.reduce((sum,device)=>sum+device.dailyNex,0);
     if(state.fleetState==='earning-credit')data.timezone='Asia/Shanghai';
     data.realizedTodayUsdt=Number(facts.devices.reduce((sum,device)=>sum+(device.todayEarningsUsdt??0),0).toFixed(6));

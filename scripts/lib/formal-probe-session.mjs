@@ -69,10 +69,11 @@ export async function installFormalProbeSession(page, { authenticated = true, re
     const custom = typeof responseFor === "function" ? responseFor(url, route.request()) : undefined;
     const fixture = custom !== undefined ? custom : authenticated ? probeConversationReadFixture(url, route.request()) : undefined;
     if (fixture !== undefined) {
+      const catalog = url.pathname === "/api/store/catalog" && route.request().method() === "GET";
       return route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ code: 0, message: "OK", data: fixture }),
+        body: JSON.stringify({ code: 0, message: catalog ? "success" : "OK", data: fixture }),
       });
     }
     const attempt = authenticated && unseenWithdrawalAttempt(url.pathname, route.request().method());

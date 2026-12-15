@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isPasswordOk } from '../../src/auth/password-rules.ts';
 import { previewInterfaceLanguages } from './design-review-fixture.mjs';
 import { demoH4Account, demoTeamBusinessDate } from './prototype-demo-events.mjs';
-import { demoAccountId, previewAccountId } from './prototype-demo-identity.mjs';
+import { demoAccountId, demoPurchasingAccountId, previewAccountId, previewSelectedAccountId } from './prototype-demo-identity.mjs';
 
 const pendingWithdrawalAmount = 100;
 
@@ -80,8 +80,9 @@ export function demoWithdrawalLimitSampleAt(state, otherSampleAt) {
   const at=state.withdrawLimitCreatedAt;
   if(at==null)return null;
   const date=demoTeamBusinessDate(at);
+  const user=previewSelectedAccountId(state)??demoPurchasingAccountId(state);
   const used=otherSampleAt!=null&&demoTeamBusinessDate(otherSampleAt)===date
-    ||Object.values(state.bankDemo?.orders??{}).some(order=>demoTeamBusinessDate(order.createdAt)===date);
+    ||Object.values(state.bankDemoByUser?.[user]?.orders??{}).some(order=>demoTeamBusinessDate(order.createdAt)===date);
   return used?null:at;
 }
 

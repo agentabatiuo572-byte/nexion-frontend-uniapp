@@ -2,7 +2,7 @@ import { demoWalletUsdt, postDemoWalletEntries } from './prototype-demo-wallet.m
 // Loopback-only demo state. No SMS, bank transfer or outbound request is made.
 // Shapes are checked by the same parsers used by the App. Demo OTP: 123456.
 import { randomBytes } from 'node:crypto';
-import { demoBankWithdrawalIntent, demoWithdrawalFacts, demoWithdrawals, secondaryDemo, updateDemoBankWithdrawals } from './prototype-demo-secondary.mjs';
+import { demoBankWithdrawalIntent, demoWithdrawalFacts, demoWithdrawals, demoWithdrawalUser, secondaryDemo, updateDemoBankWithdrawals } from './prototype-demo-secondary.mjs';
 import { demoPayoutAddressCooldownDays, demoPayoutAddressDelayHours, demoUsdtWithdrawalNetworks, demoPayoutAddresses, demoWithdrawalNetworks } from './prototype-demo-finance.mjs';
 import { demoHasLongContent, demoLongBankStrongReview, longBankOrderNo } from './prototype-demo-long-content.mjs';
 
@@ -12,9 +12,14 @@ const fail = (message, status = 409) => { throw Object.assign(new Error(message)
 const snapshot = value => structuredClone(value);
 const bankConfigUrl = new URL('http://127.0.0.1/api/withdrawals/bank/config');
 
+function bankAccount(state, user = demoWithdrawalUser(state)) {
+  const accounts = state.bankDemoByUser ??= {};
+  return accounts[user] ??= { quotes: {}, orders: {}, commands: {} };
+}
+
 function bankConfig(state, now) {
   const base = secondaryDemo(bankConfigUrl, state);
-  let beneficiary = state.bankDemo?.beneficiary ?? base.beneficiary;
+  let beneficiary = bankAccount(state).beneficiary ?? base.beneficiary;
   if (beneficiary && state.bankAvailabilityState === 'routing-unverified') {
     beneficiary = { ...beneficiary, bankRoutingVerified: false };
   } else if (beneficiary && state.bankAvailabilityState === 'account-unavailable') {
@@ -47,7 +52,7 @@ function saveQuote(demo, { beneficiary: bank, policy }, amountUsdt, now, quoteNo
 export function seedBankSelectionScene(state, now) {
   const config = bankConfig(state, now);
   if (config.bankSelection !== 'USER_SELECTED' || !config.beneficiary) return;
-  const demo = state.bankDemo ??= { quotes: {}, orders: {}, commands: {} };
+  const demo = bankAccount(state);
   demo.holder = 'Nguyễn Văn Đức';
   if (state.bankAvailabilityState === 'user-selected-old-quote') {
     saveQuote(demo, config, 10, now);
@@ -76,10 +81,11 @@ function reserveBankOrder(state, demo, row, beneficiaryNo, withdrawalNo, now) {
 }
 
 export function seedLongBankOrder(state, now, quoteNo) {
-  if (!demoHasLongContent(state) || state.bankDemo?.orders?.[longBankOrderNo]) return;
+  // The fixed sample has one reservation across preview rebuilds, even after switching accounts.
+  if (!demoHasLongContent(state) || Object.values(state.bankDemoByUser ?? {}).some(demo => demo.orders[longBankOrderNo])) return;
   const config = bankConfig(state, now), amountUsdt = 5000;
   if (config.unresolvedIntent || !config.capacity?.dailyRemainingCount || !canQuote(config, amountUsdt)) return;
-  const demo = state.bankDemo ??= { quotes: {}, orders: {}, commands: {} };
+  const demo = bankAccount(state);
   const row = saveQuote(demo, config, amountUsdt, now, quoteNo);
   reserveBankOrder(state, demo, row, config.beneficiary.beneficiaryNo, longBankOrderNo, now);
 }
@@ -87,7 +93,15 @@ export function seedLongBankOrder(state, now, quoteNo) {
 // The local layout-audit snapshot could post a refund without ever reserving the funds.
 // Remove only this sample's old postings and let the current scenario reserve it again.
 export function removeUnreservedLongBankOrder(state) {
-  const demo = state.bankDemo, order = demo?.orders?.[longBankOrderNo];
+  // Only the fixed layout sample is identifiable in old single-account snapshots.
+  // Preserve unattributed orders and commands in the legacy field without exposing them on login.
+  const legacy = state.bankDemo?.orders?.[longBankOrderNo];
+  if (legacy && !state.bankDemoByUser) {
+    const sample = bankAccount(state), order = snapshot(legacy);
+    sample.orders[longBankOrderNo] = order;
+    if (order.bank?.quoteNo) sample.quotes[order.bank.quoteNo] = { quote: snapshot(order.bank), order };
+  }
+  const demo = state.bankDemoByUser?.[demoWithdrawalUser(state)], order = demo?.orders?.[longBankOrderNo];
   if (!order) return;
   const principal = longBankOrderNo + ':USDT:PRINCIPAL', fee = longBankOrderNo + ':USDT:BANK_FEE';
   const movements = state.walletMovements ?? [];
@@ -123,9 +137,11 @@ export function bankDemo(url, state, request) {
   const path = url.pathname, method = request.method(), now = Date.now();
   if (!path.startsWith('/api/withdrawals/bank/') && !path.startsWith('/api/payout-addresses')) return undefined;
   const input = () => request.postDataJSON() || {};
-  const key = request.headers?.()['idempotency-key'] || request.headers?.()['Idempotency-Key'];
-  state.bankDemo ??= { quotes: {}, orders: {}, commands: {} };
-  const demo = state.bankDemo;
+  const headers = request.headers?.() ?? {};
+  const user = demoWithdrawalUser(state, headers);
+  if (user === null) fail('USER_AUTH_REQUIRED', 401);
+  const key = headers['idempotency-key'] || headers['Idempotency-Key'];
+  const demo = bankAccount(state, user);
   const command = (name, action) => {
     if (!key) fail('IDEMPOTENCY_KEY_REQUIRED', 400);
     const id = name + ':' + key, body = JSON.stringify(input());
@@ -225,12 +241,12 @@ export function bankDemo(url, state, request) {
       if (Date.parse(row.quote.expiresAt) <= now) fail('BANK_QUOTE_EXPIRED');
       const current = config();
       if (current.bankSelection === 'USER_SELECTED' && !row.quote.bankCode) fail('BANK_CODE_REQUIRED');
-      const intent = demoBankWithdrawalIntent(state, now);
+      const intent = demoBankWithdrawalIntent(state, now, user);
       if (intent?.state !== 'NOT_SUBMITTED' || intent.quoteNo !== quoteNo) fail('BANK_WITHDRAWAL_UNRESOLVED_INTENT');
       if (state.bankAvailabilityState === 'channel-closed') fail('BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE');
       if (state.bankAvailabilityState === 'j1-closed') fail('WITHDRAWAL_KILL_SWITCH_DISABLED');
       // AppWithdrawalService.reserveBank: one daily count with USDT withdrawals, and the funds leave the wallet here.
-      const facts = demoWithdrawalFacts(state, now);
+      const facts = demoWithdrawalFacts(state, now, user);
       if (facts.dailyRemainingCount === 0) fail('WITHDRAWAL_DAILY_LIMIT_EXCEEDED');
       if (row.quote.amountUsdt > facts.maxWithdrawableUsdt) fail('WITHDRAWAL_BALANCE_LIMIT_EXCEEDED');
       // Real form: WD- plus 32 upper-case hex (35 characters), so result layouts see the true length.
@@ -256,8 +272,8 @@ export function bankDemo(url, state, request) {
     delete demo.addressOtp;
     // Keep the backend's exact terminal set: REFUNDED is settled; REVIEW_REJECTED alone still blocks changes.
     const terminal = ['COMPLETED', 'CONFIRMED', 'SUCCESS', 'REFUNDED', 'REJECTED', 'CANCELLED', 'FAILED'];
-    if (demoWithdrawals(state, now).some(row => !terminal.includes(row.status.toUpperCase()))) fail('PAYOUT_ADDRESS_CHANGE_BLOCKED_BY_WITHDRAWAL');
-    const current = demoPayoutAddresses(state, now).find(row => row.network === network);
+    if (demoWithdrawals(state, now, user).some(row => !terminal.includes(row.status.toUpperCase()))) fail('PAYOUT_ADDRESS_CHANGE_BLOCKED_BY_WITHDRAWAL');
+    const current = demoPayoutAddresses(state, now, user).find(row => row.network === network);
     if (current && Date.parse(current.nextChangeAllowedAt) > now) fail('PAYOUT_ADDRESS_CHANGE_COOLDOWN');
     if (current && address.toLowerCase() === current.address.toLowerCase()) return snapshot(current);
     demo.addresses ??= {};
