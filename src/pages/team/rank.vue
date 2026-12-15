@@ -792,7 +792,7 @@ useAutoRecovery({
 .rank-loading__bar--tag { width:56px;height:24px; }
 .rank-loading__row { display:flex;align-items:center;gap:10px;min-height:40px;border-bottom:1px solid color-mix(in srgb,var(--v5-ink) 6%,transparent); }
 .rank-loading__row:last-child { border-bottom:0; }
-.rank-loading__ring { flex:none;width:28px;height:28px;border-radius:50%;background:color-mix(in srgb,var(--v5-ink) 8%,transparent); }
+.rank-loading__ring { flex:none;width:24px;height:24px;border-radius:50%;background:color-mix(in srgb,var(--v5-ink) 8%,transparent); }
 .rank-loading__bar--name { width:96px; }
 .rank-loading__row .rank-loading__bar--value { width:72px;margin-left:auto; }
 .rank-salary-ph { margin-top:var(--ui-space-card-gap);display:flex;flex-direction:column;align-items:center;gap:var(--v5-space-2);padding:var(--ui-space-inset);border-radius:var(--ui-radius-surface);background:var(--v5-surface);box-shadow:inset 0 0 0 1px var(--v5-border); }
