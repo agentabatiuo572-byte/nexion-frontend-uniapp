@@ -130,7 +130,6 @@ export const DIALOG_SCROLL_LOCK: InjectionKey<() => () => void> = Symbol("nx-dia
 export function useDialogScrollLock(open: Ref<boolean>, layer: "modal" | "strong-reminder" = "modal"): void {
   const acquireScrollLock = inject(DIALOG_SCROLL_LOCK, null);
   const register = useModalRegistration();
-  if (!acquireScrollLock && !register) return;
   // The native tab host shares one chassis across tabs: a dialog left open in a hidden tab
   // must not lock the tab on screen.
   const inTab = !!inject(TAB_LIFECYCLE, null);
@@ -146,7 +145,7 @@ export function useDialogScrollLock(open: Ref<boolean>, layer: "modal" | "strong
   }, { immediate: true, flush: "sync" });
   onBeforeUnmount(() => { release?.(); release = null; });
   watch([open, shown], ([isOpen, isShown], _previous, onCleanup) => {
-    if (isOpen && isShown && register) onCleanup(register(layer));
+    if (isOpen && isShown) onCleanup(register(layer));
   }, { immediate: true, flush: "sync" });
 }
 

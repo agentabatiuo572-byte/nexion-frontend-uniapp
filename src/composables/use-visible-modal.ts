@@ -49,8 +49,10 @@ export function useVisibleModalHost(active: () => boolean, chassisRoute: Ref<str
   }, { immediate: true, flush: "sync" });
 }
 
-export function useModalRegistration() {
-  return inject(registerLayerKey, null);
+/** A dialog opened by the page component itself sits above its own chassis and has no host to inject, so it holds the
+ *  visible page instead. */
+export function useModalRegistration(): (kind: LayerKind) => () => void {
+  return inject(registerLayerKey, () => holdPlatformModal(), false);
 }
 
 /** A layer whose mask animates out for `ms` after `open` turns false. Registered in the same synchronous step as the modal
