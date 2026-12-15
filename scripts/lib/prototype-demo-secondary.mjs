@@ -1,12 +1,12 @@
 // Secondary presentation snapshots, served only by the loopback demo server.
 import { accountDeletionWallet, demoDeletionHistory } from './prototype-demo-account.mjs';
 import { createHash } from 'node:crypto';
-import { previewAccountId } from './prototype-demo-identity.mjs';
+import { demoPurchasingAccountId, previewAccountId, previewSelectedAccountId } from './prototype-demo-identity.mjs';
 import { demoWithdrawalRefundSamples } from './withdrawal-refund-preview-fixture.mjs';
 import { demoHasLongContent, demoLongBankStrongReview, demoLongWithdrawalNo } from './prototype-demo-long-content.mjs';
 import { demoTeamBusinessDate } from './prototype-demo-events.mjs';
 import { demoEarningReceipts, demoEarningReceipt, demoReceiptWire, demoVisibleEarningReceipts } from './prototype-demo-notifications.mjs';
-import { demoCommissionEvents, demoCommissionGroups, demoCommissionTotals, demoPayoutDateOrders, demoSettledTasks, demoTeamPeriod, demoTeamWeek, postDemoWalletEntries } from './prototype-demo-wallet.mjs';
+import { demoCommissionEvents, demoCommissionGroups, demoCommissionTotals, demoPayoutDateOrders, demoSettledTasks, demoTeamPeriod, demoTeamWeek, demoWalletUsdt, postDemoWalletEntries } from './prototype-demo-wallet.mjs';
 const proof={source:'server',sourceEnvironment:'PRODUCTION',runId:'',serverCanonical:true};
 const day=86400000;
 
@@ -75,7 +75,7 @@ function recordDemoBankSettlement(row, { paid, d2Refund, evidenceRef, at, provid
 
 // Old handoffs saved terminal outcomes separately from the order fields and evidence.
 export function restoreDemoBankWithdrawals(state, now) {
-  for (const row of Object.values(state.bankDemo?.orders ?? {})) {
+  for (const row of Object.values(state.bankDemoByUser ?? {}).flatMap(demo => Object.values(demo.orders))) {
     if (demoLongBankStrongReview(row) && row.withdrawal) {
       row.withdrawal.reviewStatus ??= ['REVIEW_PENDING', 'REFUNDED'].includes(row.withdrawal.status)
         ? 'REVIEW_PENDING' : 'REVIEW_PASSED';
@@ -110,11 +110,12 @@ export function restoreDemoBankWithdrawals(state, now) {
 
 // Advance the same order facts for the bank detail, quote recovery, config and tracking reads.
 export function updateDemoBankWithdrawals(state, now) {
-  for (const row of Object.values(state.bankDemo?.orders ?? {})) {
+  const demo = state.bankDemoByUser?.[demoWithdrawalUser(state)];
+  for (const row of Object.values(demo?.orders ?? {})) {
     if (row.settlementEvidence) continue;
     const ready = row.providerState === 'READY';
     if (ready && demoUserSelectedBank(state.bankAvailabilityState) && !row.bank.bankCode
-      && (state.bankDemo.beneficiary?.beneficiaryNo !== row.beneficiaryNo || !state.bankDemo.beneficiary?.bankCode)) continue;
+      && (demo.beneficiary?.beneficiaryNo !== row.beneficiaryNo || !demo.beneficiary?.bankCode)) continue;
     if (state.bankState === 'review') {
       if (ready) row.withdrawal.status = 'REVIEW_PENDING';
       continue;
@@ -146,8 +147,8 @@ export function updateDemoBankWithdrawals(state, now) {
 }
 
 // BankWithdrawalService.currentIntent: live quotes and orders without settlement proof share one gate.
-export function demoBankWithdrawalIntent(state, now) {
-  const demo = state.bankDemo;
+export function demoBankWithdrawalIntent(state, now, user = demoWithdrawalUser(state)) {
+  const demo = state.bankDemoByUser?.[user];
   if (!demo) return null;
   const active = Object.values(demo.quotes).filter(row => !row.abandoned && !row.order && Date.parse(row.quote.expiresAt) > now);
   const intents = active.map(({ quote }) => ({ state: 'NOT_SUBMITTED', quoteNo: quote.quoteNo, withdrawalNo: null, expiresAt: quote.expiresAt, providerState: null }));
@@ -180,7 +181,7 @@ export function demoWithdrawals(state, now = Date.now(), user = demoWithdrawalUs
     policyVersion: 'money-policy', useNexFeeOffset: false,
     riskRoute: riskRoute ?? (order.amount <= 100 ? 'fast-pass' : 'manual'), idSource: 'server',
   }));
-  const bankRows = Object.values(state.bankDemo?.orders ?? {}).map(row => ({
+  const bankRows = Object.values(state.bankDemoByUser?.[user]?.orders ?? {}).map(row => ({
     withdrawalNo: row.withdrawalNo, targetAddress: 'BANK-VND:' + row.beneficiaryNo, amount: row.bank.amountUsdt,
     chain: 'BANK-VND', status: row.withdrawal.status,
     holdUntil: new Date(row.createdAt).toISOString(), createdAt: new Date(row.createdAt).toISOString(),
@@ -194,7 +195,7 @@ export function demoWithdrawals(state, now = Date.now(), user = demoWithdrawalUs
 }
 
 export function demoWithdrawalUser(state, headers) {
-  if (!headers) return state.authUser?.userId ?? 900001;
+  if (!headers) return Number(previewSelectedAccountId(state) ?? demoPurchasingAccountId(state));
   const accountId = previewAccountId(state, headers);
   return accountId ? Number(accountId) : null;
 }
@@ -205,7 +206,8 @@ export function demoWithdrawalUser(state, headers) {
 export function demoWithdrawalFacts(state,now=Date.now(),user=demoWithdrawalUser(state)){
   const withdrawals=demoWithdrawals(state,now,user);
   const wallet=accountDeletionWallet(state);
-  const empty=state.dataState==='empty',walletUsdt=wallet?.usdtAvailable??(empty?0:state.walletBalance??52800.64),pendingReview=wallet||empty?0:12.5,bonusLocked=wallet||empty?0:50,balanceMaxRatio=1,dailyLimitCount=2;
+  const empty=state.dataState==='empty',walletUsdt=empty&&!wallet?0:demoWalletUsdt(state,user);
+  const pendingReview=wallet||empty?0:12.5,bonusLocked=wallet||empty?0:50,balanceMaxRatio=1,dailyLimitCount=2;
   const released=Math.max(0,Math.round((walletUsdt-pendingReview-bonusLocked)*1e6)/1e6);
   // WithdrawalDayWindow: Vietnam UTC+7 midnight, with an inclusive start and exclusive end.
   const start=Math.floor((now+7*3600000)/day)*day-7*3600000,dailyCountResetAt=start+day;

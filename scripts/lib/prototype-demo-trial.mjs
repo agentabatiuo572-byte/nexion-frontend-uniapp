@@ -81,8 +81,9 @@ export function trialDemo(url,locale,state,request,capacityFull,products,require
     unclaimedConfig.trialProductId,unclaimedConfig.trialDays,product.monthlyEstimateUsdt??null,
     unclaimedConfig.shadowDailyUSD,unclaimedConfig.shadowDailyNEX,unclaimedConfig.trialOffsetCapUSD,unclaimedConfig.trialPriceUSD,
   ])).digest('hex'):undefined;
-  const scenario=!available?'available':mode==='follow'?(state.benefitState==='finished'?'converted':state.benefitState==='grace'?'grace':state.benefitState==='claimed'?'active':'available'):mode;
   if(!state.trialRow){
+    // Stock gates a new start. Existing claims keep the terms of the selected trial stage.
+    const scenario=!product?'available':mode==='follow'?(state.benefitState==='finished'?'converted':state.benefitState==='grace'?'grace':state.benefitState==='claimed'?'active':'available'):mode;
     const claimConfig={...unclaimedConfig};
     // The H2 switch can open on an account that claimed S1 before its catalog rename.
     if(switched&&originalProduct)Object.assign(claimConfig,previewTrialProductConfig({...originalProduct,name:previewDefaultTrialName}));

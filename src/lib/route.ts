@@ -129,15 +129,6 @@ function forceNavigation(target: string | ForcedNavigationOptions, replace: bool
   });
 }
 
-/**
- * Go back one page, falling back to a declared href on cold-open / empty stack.
- *
- * uni-app H5 quirk (P-054): on a single-entry page stack (deep-link / refresh →
- * getCurrentPages().length === 1) `uni.navigateBack()` returns SUCCESS as a
- * silent no-op — the `fail` callback NEVER fires. So the old
- * `navigateBack({ fail: () => <fallback> })` pattern left the back button dead on
- * cold-open ("点返回无反应"). Guard on the real stack depth instead.
- */
 // Focus across a child page and back (07 DS-A13): a page that opens a child page keeps the entry that opened it, and when the
 // user comes back focus returns there, or to the page's fallback when that entry is gone or unusable. Only H5 has a DOM;
 // the App's logic layer leaves focus to the platform.
@@ -169,6 +160,15 @@ export function restoreReturnFocus(fallbackSelector: string): void {
   setTimeout(attempt, 0);
 }
 
+/**
+ * Go back one page, falling back to a declared href on cold-open / empty stack.
+ *
+ * uni-app H5 quirk (P-054): on a single-entry page stack (deep-link / refresh →
+ * getCurrentPages().length === 1) `uni.navigateBack()` returns SUCCESS as a
+ * silent no-op — the `fail` callback NEVER fires. So the old
+ * `navigateBack({ fail: () => <fallback> })` pattern left the back button dead on
+ * cold-open ("点返回无反应"). Guard on the real stack depth instead.
+ */
 export function navBack(fallbackHref?: string, delta = 1): void {
   if (hasCheckoutLeaveGuard()) {
     void requestCheckoutLeave().then(allowed => { if (allowed) performNavBack(fallbackHref, delta); });
