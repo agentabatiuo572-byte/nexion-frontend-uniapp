@@ -350,7 +350,7 @@
                               <text v-if="row.notification.priority === 'critical' || row.notification.priority === 'high'" class="notification-important">{{ t.notifs.important }}</text>
                             </view>
                           </view>
-                          <text v-if="row.notification.body && expandedId !== row.notification.id" class="message-preview">{{ keepUnits(platformDisplayText(row.notification.body)) }}</text>
+                          <text v-if="row.notification.body && expandedId !== row.notification.id" class="message-preview" :class="{ 'message-preview--full': fullPreview(row.notification) }">{{ keepUnits(platformDisplayText(row.notification.body)) }}</text>
                         </view>
 
                         <view class="message-meta">
@@ -729,6 +729,10 @@ function hasNoticeAction(n: Notification) {
 }
 function directNotice(n: Notification) {
   return hasNoticeAction(n) && isDirectNotificationSummary(n.body, n.rawKind, n.ctaHref);
+}
+// Expiry reminders open the device directly, so the list row is the only place their deadline is read.
+function fullPreview(n: Notification) {
+  return n.rawKind === "device_expiry" && directNotice(n);
 }
 
 // ── Swipe row state and actions ──
@@ -1389,6 +1393,11 @@ onUnmounted(() => {
   margin-top: var(--v5-space-1);
   color: var(--v5-ink-3);
   font: 400 var(--ui-type-message-preview)/var(--ui-type-message-preview-lh) var(--font-v5);
+}
+.message-preview--full {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
 }
 .message-meta {
   flex: none;
