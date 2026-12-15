@@ -29,7 +29,7 @@ import { bankDemo } from './prototype-demo-bank.mjs';
 import { contentOptions, demoHasLongBillRefs } from './prototype-demo-long-content.mjs';
 import { riskDemo } from './prototype-demo-risk.mjs';
 import { trialDemo, trialPurchaseOptionSku } from './prototype-demo-trial.mjs';
-import { demoBinaryLegMembers, demoH4Account, demoH4CheckInBonus, demoH4EventResponse, demoH4Gift, demoH4GiftQuantity, demoH4PromotionWindow, demoH4Savers, demoH4TeamMembers, demoTeamBusinessDate, demoTeamNetworkMembers, wheelVoucherId } from './prototype-demo-events.mjs';
+import { demoBinaryLegMembers, demoH4Account, demoH4CheckInBonus, demoH4EventResponse, demoH4Gift, demoH4GiftQuantity, demoH4PromotionWindow, demoH4Savers, demoH4Spins, demoH4TeamMembers, demoTeamBusinessDate, demoTeamNetworkMembers, wheelVoucherId } from './prototype-demo-events.mjs';
 import { demoCommissionGroups, demoStreakMilestones, demoReferralLedger, demoHasOpeningMilestone, demoSettledTasks, demoStreakFacts, demoTaskPeriods, demoWalletBills, demoWalletBillList, demoWalletBillSummary, demoWalletNex, demoWalletUsdt, initializeDemoWalletCheckpoint, postDemoActivityRewards, postDemoWalletEntries, demoCreditedDeposit, releaseDemoWalletGift } from './prototype-demo-wallet.mjs';
 import { authDemoDefaults, authDemoOptions } from './prototype-demo-auth.mjs';
 
@@ -41,7 +41,7 @@ const endedPromotionEndsAt = new Date(demoStartedAt - day).toISOString();
 const localized = (locale,zh,en,vi) => locale === 'zh' ? zh : locale === 'vi' ? vi : en;
 const refuse=message=>{const error=new Error(message);error.status=409;throw error;};
 const retiredVoucherSku='stellarbox-retired';
-function demoVoucherGrant(state,voucherId,now){
+function demoVoucherGrant(state,voucherId,now,owner){
   if(state.dataState==='empty')return null;
   if(voucherId==='V-DESIGN'){
     if(state.voucherScopeState==='claimed-expired'){
@@ -52,7 +52,7 @@ function demoVoucherGrant(state,voucherId,now){
     return {grantId:'DEMO-GRANT',claimedAt:now-day,grantStatus:'AVAILABLE',amountUsd:50,minPurchaseUsd:0,maxDiscountUsd:50};
   }
   if(voucherId!==wheelVoucherId)return null;
-  const wins=(state.h4Events?.spins??[]).filter(({result})=>result.rewardType==='COUPON');
+  const wins=demoH4Spins(state,owner).filter(({result})=>result.rewardType==='COUPON');
   const grants=wins.map(({result,at})=>{
     const usedOrder=state.createdOrders?.find(order=>order.voucherRedemption?.grantId===result.spinId);
     return {grantId:result.spinId,claimedAt:at,grantStatus:usedOrder?'USED':'AVAILABLE',usedOrderNo:usedOrder?.orderNo??null,
@@ -61,12 +61,12 @@ function demoVoucherGrant(state,voucherId,now){
   return grants.find(grant=>grant.grantStatus==='AVAILABLE')??grants[0]??null;
 }
 
-function demoVoucherRedemption(state,voucherId,lines,subtotal,now){
+function demoVoucherRedemption(state,voucherId,lines,subtotal,now,owner){
   if(!voucherId)return null;
   if(lines.length!==1)refuse('BUNDLE_VOUCHER_UNSUPPORTED');
   if(voucherId==='V-DESIGN'&&state.voucherScopeState==='single-unnamed'&&lines[0].productNo!==retiredVoucherSku)
     refuse('VOUCHER_NOT_AVAILABLE_OR_NOT_APPLICABLE');
-  const grant=demoVoucherGrant(state,voucherId,now);
+  const grant=demoVoucherGrant(state,voucherId,now,owner);
   if(grant?.grantStatus!=='AVAILABLE'||subtotal<grant.minPurchaseUsd)refuse('VOUCHER_NOT_AVAILABLE_OR_NOT_APPLICABLE');
   return {voucherId,grantId:grant.grantId,status:'REDEEMED',discountUsdt:Math.min(subtotal,grant.amountUsd,grant.maxDiscountUsd)};
 }
@@ -119,9 +119,13 @@ export function applyDemoPromotionDiscounts(quote) {
   if (Number(quote.promotionDiscountUsdt) > 0 && Number(quote.amountUsdt) <= 0) refuse('PROMOTION_DISCOUNT_REQUIRES_PAYMENT');
 }
 
-const demoMilestoneClaimed=(state,id)=>id===1&&demoHasOpeningMilestone(state)||state.milestoneClaims?.includes(id)
-  ||state.milestoneClaimReceipts?.some(({result})=>result?.milestoneId===id)
-  ||state.walletMovements?.some(row=>row.bizType==='DAILY_MILESTONE'&&row.bizNo===`DAILY-MS:900001:${id}`);
+const demoMilestoneClaimed=(state,id)=>{
+  const owner=previewSelectedAccountId(state);
+  if(state.milestoneClaimReceipts?.some(({result,wheelOwner})=>result?.milestoneId===id&&(!wheelOwner||wheelOwner===owner)))return true;
+  if(demoStreakMilestones[id-1]?.[1]==='SPIN'&&owner!==demoPurchasingAccountId(state))return false;
+  return id===1&&demoHasOpeningMilestone(state)||state.milestoneClaims?.includes(id)
+    ||state.walletMovements?.some(row=>row.bizType==='DAILY_MILESTONE'&&row.bizNo===`DAILY-MS:900001:${id}`);
+};
 // Reconciliation can leave an unissued reward in manual review after a refund hold has been released.
 export const demoDefaults = {contentState:'normal',depositFeeState:'zero',withdrawReviewState:'default',withdrawQuoteState:'normal',payoutAddressReadState:'normal',interfaceLanguagesState:'all',accountDeletionState:'follow',trialQuoteState:'default',computeState:'app',checkoutState:'ordinary',powerUpState:'default',withdrawLimitState:'open',topupChannels:'all',scopeState:'normal',promoState:'normal',promoEdgeState:'normal',downloadState:'unavailable',stakingOpenState:'readonly',...authDemoDefaults,paymentState:'delivered',topupState:'form',bankTopupReadbackState:'confirming',orderTopupState:'off',withdrawNetworksState:'bep20-erc20',withdrawRecoveryState:'off',trialState:'follow',trialNameState:'default',trialReadState:'normal',realtimeState:'online',messageSendState:'normal',messageState:'normal',notificationPageState:'normal',messageReadState:'normal',supportReadbackState:'missing',machineImageState:'normal',catalogState:'available',quotaState:'unconfigured',taskState:'account',weekEndState:'normal',dayOneTargetState:'open',eventState:'mixed',wheelState:'closed',raffleState:'normal',pairingState:'pending',benefitState:'available',voucherScopeState:'all',dataState:'normal',trustSectionsState:'all',stakingState:'delisted',bankState:'pending',bankLimitsState:'normal',bankAvailabilityState:'normal',billRefsState:'normal',riskState:'accepted',streakState:'normal',ambassadorState:'none',ambassadorIoState:'normal',ambassadorRank:'follow',promotionEligibility:'eligible',promotionBuyer:'returning',repurchaseState:'follow',promotionTiming:'live',promotionRewardType:'reward',promotionRewardState:'CANCELLED',sessionState:'signed-in',jobsBaseState:'published',homeDisplayState:'growth',globeShareState:'nodes',deviceTaskSampleState:'default',slotReplacementState:'none',highestRank:false,checkedIn:false,offers:true,messages:true,promotions:true,completed:[],read:false,...rankPresetDefaults};
 Object.assign(demoDefaults,{
@@ -1270,7 +1274,10 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     return response;
   };
   if(pathname.startsWith('/api/promotion-commands/'))return state.commands?.[decodeURIComponent(pathname.split('/').pop())]||{idempotencyKey:decodeURIComponent(pathname.split('/').pop()),operation:url.searchParams.get('operation'),targetId:url.searchParams.get('targetId'),status:'NOT_FOUND',order:null};
-  if(!request.verifiedPayment&&!request.tracksOrderCreate&&!milestoneClaim&&pathname!=='/api/points/sign-in'&&pathname!=='/api/app/trade-in/capacity-replace'&&request.method()==='POST'&&commandKey&&state.commands?.[commandKey])return structuredClone(state.commands[commandKey].response);
+  // Event commands authenticate and replay by account in demoH4EventResponse, even if an order used the same key.
+  if(!request.verifiedPayment&&!request.tracksOrderCreate&&!milestoneClaim&&pathname!=='/api/points/sign-in'&&pathname!=='/api/app/trade-in/capacity-replace'
+      &&request.method()==='POST'&&!/^\/api\/events\/[^/]+\/(join|claim|spin|reminder)$/.test(pathname)
+      &&commandKey&&state.commands?.[commandKey])return structuredClone(state.commands[commandKey].response);
   if(pathname==='/api/config/platform'){
     const config=structuredClone(base());
     config.interfaceLanguages=previewInterfaceLanguages(state.interfaceLanguagesState);
@@ -1688,7 +1695,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     const exclusiveDiscount = exclusivePromotion && !rewardDiscount ? 100 : 0;
     if (exclusivePromotion) quote.voucherId = null;
     if (exclusiveDiscount) quote.promotionDiscountUsdt = quoteMoney(exclusiveDiscount);
-    const voucher = demoVoucherRedemption(state, quote.voucherId, items, pricing.subtotalUsdt, now);
+    const voucher = demoVoucherRedemption(state, quote.voucherId, items, pricing.subtotalUsdt, now, previewAccountId(state,request.headers?.()??{}));
     applyDemoQuotePricing(quote, pricing.discountUsdt, voucher?.discountUsdt ?? exclusiveDiscount);
     applyDemoPromotionDiscounts(quote);
     state.quotes||={};state.quotes[quote.quoteId]={...quote,voucherGrantId:voucher?.grantId};return quote;
@@ -1725,7 +1732,26 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     } else if (quote?.items.length > 1) {
       refuse('PROMOTION_QUOTE_INPUT_CHANGED');
     }
+    // Recover the original receipt while the order is payable, even if its quote has since expired.
+    const previous = quote && state.createdOrders?.find(order => order.promotionQuoteId === quote.quoteId);
+    if (previous && previous.orderStatus === 'PENDING_PAYMENT' && previous.paymentStatus === 'PENDING'
+        && previous.activationStatus === 'WAITING_PAYMENT' && demoOrderPaymentDeadline(previous) > now
+        && previewAccountId(state, request.headers?.() ?? {}) === demoPurchasingAccountId(state)) {
+      const operation = bundle ? 'createBundle' : 'createOrder';
+      const sku = bundle ? null : input.productNo?.trim();
+      const matches = bundle
+        ? input.policyVersion === quote.bundlePolicyVersion && Number(input.expectedAmountUsdt) === Number(previous.amountUsdt)
+          && bundleItems.length === previous.items.length && bundleItems.every(item => previous.items.some(line =>
+            line.productNo === item.productNo.trim() && line.quantity === item.quantity))
+        : !input.orderNo?.trim() && (sku || input.productId != null) && (!sku || sku === previous.productNo)
+          && (input.productId == null || products[input.productId - 1]?.id === previous.productNo)
+          && (input.quantity ?? 1) === previous.quantity && (input.voucherId?.trim() || null) === (previous.voucherId ?? null);
+      const original = matches && Object.values(state.commands ?? {}).find(command => command.operation === operation
+        && command.status === 'SUCCEEDED' && command.targetId === quote.quoteId && command.order?.orderNo === previous.orderNo);
+      if (original) return remember(operation, quote.quoteId, original.response, original.order);
+    }
     if (quote && Date.parse(quote.expiresAt) <= now) refuse('PROMOTION_QUOTE_EXPIRED');
+    if (previous) refuse('PROMOTION_QUOTE_ALREADY_USED');
     let activityEndsAt = Infinity;
     if (quote?.activityId) {
       const activity = demoFixture(new URL('/api/promotions/'+quote.activityId,url.origin),locale,state,{...request,method:()=>'GET'},now);
@@ -1773,7 +1799,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
         && demoTrialRequiresConversion(url, locale, state, products, product.id)) refuse(demoTrialConversionRequired);
     const pricing=demoBundlePricing(lines.map((line,index)=>lineProducts[index].price*line.quantity));
     const subtotal=pricing.subtotalUsdt;
-    const voucher=demoVoucherRedemption(state,quote?quote.voucherId:voucherId,lines,subtotal,now);
+    const voucher=demoVoucherRedemption(state,quote?quote.voucherId:voucherId,lines,subtotal,now,previewAccountId(state,request.headers?.()??{}));
     if(quote&&quote.voucherGrantId!==voucher?.grantId)refuse('VOUCHER_NOT_AVAILABLE_OR_NOT_APPLICABLE');
     const amount=Number(quote?.amountUsdt??quoteMoney(pricing.amountUsdt-(voucher?.discountUsdt??0)));
     if(bundle){
@@ -1816,6 +1842,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       return remember('cancelOrder',orderNo,{...(order.promotionQuoteId?orderReceiptProjection(order):{}),...authority,source:'server',
         orderNo,orderStatus:'CANCELLED',paymentStatus:'CANCELLED',idempotent:false},order);
     }
+    const accountId=previewAccountId(state,request.headers?.()??{});
     const paymentNo='DEMO-PAY-'+orderNo,paymentMethod=amount===0?'VOUCHER':'UVEL_WALLET',paidTotalUsdt=amount.toFixed(2);
     if(replay){
       if(order.orderStatus!=='COMPLETED'||!['ACTIVATED','INVENTORY'].includes(order.activationStatus))refuse('ORDER_NOT_PAYABLE');
@@ -1825,7 +1852,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       if(demoOrderRequiresTrialConversion(url,locale,state,order,products))refuse(demoTrialConversionRequired);
       const lines=order.lineItems.map(line=>({productNo:line.sku,quantity:line.quantity}));
       const hardwareQuotaUsedAt=requireDemoPurchase(state,products,lines,now,true);
-      if(amount>0&&amount>demoWalletUsdt(state))refuse('ORDER_WALLET_INSUFFICIENT');
+      if(amount>0&&amount>demoWalletUsdt(state,accountId))refuse('ORDER_WALLET_INSUFFICIENT');
       if(amount>0){
         postDemoWalletEntries(state,{bizNo:orderNo,bizType:'ORDER_PURCHASE',asset:'USDT',direction:'OUT',
           amount,amountExact:String(order.amountUsdt),at:now,category:'purchase',remark:'UVEL wallet order settlement'});
@@ -1836,7 +1863,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       order=Object.assign(writable??order,delivery,{paymentStatus:'PAID',orderStatus:'COMPLETED',
         inventoryUsedAt:now,hardwareQuotaUsedAt,paidAt:now,paymentNo,paymentMethod,paidTotalUsdt});
     }
-    const balanceAfter=demoWalletUsdt(state);
+    const balanceAfter=demoWalletUsdt(state,accountId);
     const response={...(order.promotionQuoteId?order:{}),...authority,source:'server',orderNo,paymentNo,
       paymentStatus:'PAID',orderStatus:'COMPLETED',...demoPaidOrderDelivery(order),
       amountUsdt:order.promotionQuoteId?quoteMoney(amount):amount,paidTotalUsdt,paymentMethod,
@@ -2151,7 +2178,10 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     const key=commandKey?.trim();
     if(!key)throw Object.assign(new Error('IDEMPOTENCY_KEY_REQUIRED'),{status:422});
     if(key.length>128)throw Object.assign(new Error('IDEMPOTENCY_KEY_INVALID'),{status:422});
-    const previous=state.milestoneClaimReceipts?.find(receipt=>receipt.key===key);
+    const wheelOwner=demoStreakMilestones[id-1]?.[1]==='SPIN'?previewAccountId(state,request.headers?.()??{}):undefined;
+    if(wheelOwner===null)throw Object.assign(new Error('AUTH_REQUIRED'),{status:401});
+    const previous=state.milestoneClaimReceipts?.find(receipt=>receipt.key===key
+      &&(!receipt.wheelOwner||receipt.wheelOwner===previewSelectedAccountId(state)));
     if(previous){
       if((previous.result?.milestoneId??previous.milestoneId)!==id)refuse('IDEMPOTENCY_KEY_CONFLICT');
       if(previous.error)refuse(previous.error);
@@ -2160,7 +2190,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     const milestone=read('/api/points/state').dailyMilestones?.find(row=>row.milestoneId===id);
     if(milestone?.status!=='CLAIMABLE'){
       const error='DAILY_MILESTONE_NOT_CLAIMABLE';
-      (state.milestoneClaimReceipts??=[]).push({key,milestoneId:id,error});
+      (state.milestoneClaimReceipts??=[]).push({key,milestoneId:id,error,wheelOwner});
       refuse(error);
     }
     const {milestoneDay,rewardType,rewardAmount,badgeCode}=milestone;
@@ -2169,7 +2199,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       postDemoWalletEntries(state,{bizNo:`DAILY-MS:900001:${id}`,bizType:'DAILY_MILESTONE',
         asset:rewardType,direction:'IN',amount:rewardAmount,at:now,category:'achievement',remark:'H5 daily milestone claim'});
     }
-    (state.milestoneClaimReceipts??=[]).push({key,at:now,result});
+    (state.milestoneClaimReceipts??=[]).push({key,at:now,result,wheelOwner});
     return result;
   }
   const powerUpActivate=pathname.match(/^\/api\/points\/power-ups\/([1-4])\/activate$/);
@@ -2299,7 +2329,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     if(state.voucherScopeState==='multiple')data.vouchers=data.vouchers.map(v=>({...v,applicableSkus:JSON.stringify([previewDefaultTrialSku,'stellarbox-pro'])}));
     const designGrant=demoVoucherGrant(state,'V-DESIGN',now);
     if(designGrant)data.vouchers=data.vouchers.map(v=>({...v,...designGrant,claimable:false}));
-    const wheelGrant=demoVoucherGrant(state,wheelVoucherId,now);
+    const wheelGrant=demoVoucherGrant(state,wheelVoucherId,now,previewAccountId(state,request.headers?.()??{}));
     if(wheelGrant){
       const template=reviewFixture(url,locale,{offers:true},request).vouchers[0];
       data.vouchers.push({...template,...wheelGrant,voucherId:wheelVoucherId,voucherName:'Lucky Spin $50 Device Coupon',

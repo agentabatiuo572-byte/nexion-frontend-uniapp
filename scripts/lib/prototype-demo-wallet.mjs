@@ -4,7 +4,7 @@ import { accountDeletionWallet, demoDeletionHistory } from './prototype-demo-acc
 import { demoH4Credits, demoH4Savers, demoH4TeamMembers, demoTeamBusinessDate } from './prototype-demo-events.mjs';
 import { demoDeletionStake } from './prototype-demo-staking.mjs';
 import { demoHasLongTasks } from './prototype-demo-long-content.mjs';
-import { demoPurchasingAccountId } from './prototype-demo-identity.mjs';
+import { demoPurchasingAccountId, previewSelectedAccountId } from './prototype-demo-identity.mjs';
 import {
   demoPurchaseBudgetPolicy, demoPurchaseNexPerUsdt, demoPurchasePolicy, demoRewardNexUsdtPrice, RANK_RULES,
   rankDevicePolicies, rankPresetTeamMembers, rankSalaryPaidFacts, usesRankPreset,
@@ -311,8 +311,8 @@ export function demoReferralLedger(bills,limit) {
       sourceEnvironment:'PRODUCTION',settledAt:row.createdAt}))};
 }
 
-// Keep the scenario ledger intact. Only the owner sees a bank reserve, its fee and its refund.
-function walletWithoutOtherBankOrders(state,user) {
+// Keep the scenario ledger intact. Project bank movements and wheel payouts only to their owner.
+function walletForAccount(state,user) {
   const hidden=new Set(),own=state.bankDemoByUser?.[user]?.orders;
   for(const demo of [state.bankDemo,...Object.values(state.bankDemoByUser??{})]){
     for(const no of Object.keys(demo?.orders??{})){
@@ -321,15 +321,14 @@ function walletWithoutOtherBankOrders(state,user) {
     }
   }
   const movements=state.walletMovements??[];
-  if(!hidden.size)return {movements,adjustment:0};
-  let adjustment=0;
+  const adjustment={USDT:0,UVT:0};
   const visible=[];
   // balanceAfter reflects posting order, including entries posted in the same millisecond.
   for(const row of movements){
-    if(hidden.has(row.bizNo)){
-      adjustment=money(adjustment-signed(row));
-    }else if(adjustment&&row.asset==='USDT'&&row.balanceAfter!=null){
-      const balanceAfter=money(row.balanceAfter+adjustment);
+    if(hidden.has(row.bizNo)||row.wheelOwner&&row.wheelOwner!==user){
+      adjustment[row.asset]=money(adjustment[row.asset]-signed(row));
+    }else if(adjustment[row.asset]&&row.balanceAfter!=null){
+      const balanceAfter=money(row.balanceAfter+adjustment[row.asset]);
       visible.push({...row,balanceAfter,...(row.balanceAfterExact!=null&&{balanceAfterExact:balanceAfter.toFixed(6)})});
     }else visible.push(row);
   }
@@ -339,7 +338,7 @@ function walletWithoutOtherBankOrders(state,user) {
 export function demoWalletUsdt(state,user) {
   const balance=accountDeletionWallet(state)?.usdtAvailable??state.walletBalance??(state.dataState==='empty'?0:52800.64);
   // Internal postings and checkpoints always use the unadjusted ledger.
-  return user===undefined?balance:money(balance+walletWithoutOtherBankOrders(state,user).adjustment);
+  return user===undefined?balance:money(balance+walletForAccount(state,user).adjustment.USDT);
 }
 
 export const demoHasEarningsHistory=state=>state.dataState!=='empty'
@@ -362,7 +361,7 @@ export function postDemoWalletEntries(state,...entries) {
   const rows=entries.map(entry=>({id:entry.bizNo,status:'SUCCESS',remark:'',...entry,balanceAfter:balances[entry.asset]}));
   (state.walletMovements??=[]).push(...rows);
   if(entries.some(entry=>entry.asset==='UVT')){
-    const uvt=demoWalletNex(state,entries[0].at);
+    const uvt=unadjustedNexBalance(state,entries[0].at);
     for(const row of rows)if(row.asset==='UVT')row.balanceAfter=uvt;
   }
   return balances;
@@ -394,10 +393,14 @@ function savedNexBalance(state) {
   return accountDeletionWallet(state)?.nexAvailable??state.walletNexBalance??(state.dataState==='empty'?0:1280);
 }
 
-export function demoWalletNex(state,now) {
+function unadjustedNexBalance(state,now,owner) {
   const posted=new Set(state.walletMovements?.map(row=>row.bizNo));
-  return money(demoH4Credits(state,now).reduce((balance,row)=>
+  return money(demoH4Credits(state,now,owner).reduce((balance,row)=>
     balance+(row.asset==='USDT'||row.includedInBalance||posted.has(row.id)?0:row.amount),savedNexBalance(state)));
+}
+
+export function demoWalletNex(state,now,owner=previewSelectedAccountId(state)) {
+  return money(unadjustedNexBalance(state,now,owner)+walletForAccount(state,owner).adjustment.UVT);
 }
 
 export function postDemoActivityRewards(state,now) {
@@ -405,7 +408,7 @@ export function postDemoActivityRewards(state,now) {
   for(const credit of demoH4Credits(state,now)){
     if(credit.includedInBalance||posted.has(credit.id))continue;
     postDemoWalletEntries(state,{bizType:credit.type,bizNo:credit.id,asset:credit.asset??'UVT',direction:'IN',
-      amount:credit.amount,at:credit.at,category:'bonus'});
+      amount:credit.amount,at:credit.at,category:'bonus',wheelOwner:credit.wheelOwner});
   }
 }
 
@@ -479,7 +482,7 @@ export function demoWalletBills(state,now,seedAt,tasks,longRefs,giftHoldState=nu
   const events=demoCommissionGroups(state,seedAt);
   const commissions=events.filter(event=>['unlocked','withdrawn'].includes(event.status));
   const cooling=events.find(event=>event.kind==='direct_device_earning');
-  const {movements}=walletWithoutOtherBankOrders(state,user);
+  const {movements}=walletForAccount(state,user);
   const posted=new Set(movements.map(row=>row.bizNo));
   const openingMilestones=new Set(state.milestoneClaims??[]);
   if(demoHasOpeningMilestone(state))openingMilestones.add(1);
@@ -552,7 +555,7 @@ export function demoWalletBills(state,now,seedAt,tasks,longRefs,giftHoldState=nu
       }
     }
   }
-  const credits=demoH4Credits(state,now).filter(row=>!posted.has(row.id)).map(({id,type,amount,at,includedInBalance,asset='UVT'})=>({
+  const credits=demoH4Credits(state,now,user).filter(row=>!posted.has(row.id)).map(({id,type,amount,at,includedInBalance,asset='UVT'})=>({
     id,bizNo:id,bizType:type,asset,direction:'IN',amount,at,includedInBalance,status:'SUCCESS',remark:'',category:'bonus',
   }));
   for(const {at,result} of state.milestoneClaimReceipts??[]){
@@ -582,7 +585,7 @@ export function demoWalletBills(state,now,seedAt,tasks,longRefs,giftHoldState=nu
     const key=`${row.batchNo}:${row.asset}`;
     batchTotals.set(key,(batchTotals.get(key)??0)+signed(row));
   }
-  return rows.map(({at,includedInBalance,batchNo,detail,commandKey,...row})=>{
+  return rows.map(({at,includedInBalance,batchNo,detail,commandKey,wheelOwner,...row})=>{
     const key=batchNo&&`${batchNo}:${row.asset}`;
     if(row.balanceAfter!==undefined)balances[row.asset]=row.balanceAfter;
     else if(settledBill(row)&&(!key||!batchBalances.has(key))){
