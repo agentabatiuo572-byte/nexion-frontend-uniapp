@@ -37,7 +37,8 @@
           <view class="team-rank__header"><text class="team-rank__title">{{ t.myRank.g1Title }}</text><view class="team-rank__chev" aria-hidden="true"><NxIcon name="chevron-right" /></view></view>
           <!-- G1: badge and level centred, the gap line under them, then one shared .nx-progress per next-rank condition. -->
           <view class="team-rank__identity">
-            <TeamRankEmblem v-if="!visibility.hidden && rankReadable" :rank="remoteApiEnabled ? selectedRank : myRank" :size="44" />
+            <!-- 徽章位 44：设计稿展柜卡的徽章舞台按 0.36 缩小、以徽章为中心铺在卡片里（刻度和轨道在文字下面，卡片裁边）。 -->
+            <view v-if="!visibility.hidden && rankReadable && cardRank !== null" class="team-rank__crest" aria-hidden="true"><RankCrestStage class="team-rank__stage" :rank="cardRank" :theme="theme.resolved" :scale="0.36" :cy-ratio="0.5" /></view>
             <text class="team-rank__level">{{ visibility.mask(myRankDisplay) }}</text>
           </view>
           <text class="team-rank__hint">{{ visibility.mask(rankGapText) }}</text>
@@ -136,7 +137,8 @@ import InviteEarnCard from "@/components/team/invite-earn-card.vue";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import TeamLedgerCard from "@/components/team/team-ledger-card.vue";
-import TeamRankEmblem from "@/components/team/team-rank-emblem.vue";
+import RankCrestStage from "@/components/team/rank-crest-stage.vue";
+import { useTheme } from "@/store/theme";
 import { teamRankProgress } from "@/lib/team-rank-progress";
 import { useAuditUiCopy } from "@/i18n/audit-ui";
 import NetworkOrbBackdrop from "@/components/team/network-orb-backdrop.vue";
@@ -272,6 +274,8 @@ watch([displayCatalogValid, () => vrank.remoteReady, () => vrank.remoteError, ()
 
 const designCopy = computed(() => teamRedesignCopy(locale.code));
 const myRank = computed(() => vrank.myRank);
+const theme = useTheme();
+const cardRank = computed(() => remoteApiEnabled ? selectedRank.value : myRank.value);
 // 头衔显示名按语言取(中文界面出中文头衔),拼法收在 lib/v-rank-copy;远端档位未到仍显示 V—
 const myRankDisplay = computed(() => remoteApiEnabled ? selectedRank.value === null ? "V—" : `V${selectedRank.value}` : `V${myRank.value}`);
 const members = computed(() => network.members);
@@ -793,6 +797,9 @@ useAutoRecovery({
 .team-rank__title { min-width: 0; font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); color: var(--v5-ink); }
 .team-rank__chev { display: grid; flex: none; font-size: 18px; color: var(--v5-ink-4); }
 .team-rank__identity { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; }
+.team-rank__crest { position: relative; flex: none; width: 44px; height: 44px; }
+.team-rank__stage { position: absolute; left: 50%; top: 50%; width: 132px; height: 132px; margin: -66px 0 0 -66px; }
+.team-rank__level { position: relative; }
 /* 没有进度条时（V8，或条件全部未知）徽章和说明居中，下半不空（04.3 双卡平衡）。 */
 .team-rank--bare { justify-content: center; }
 .team-rank--bare .team-rank__header { position: absolute; left: var(--ui-space-inset); right: var(--ui-space-inset); top: var(--ui-space-inset); }

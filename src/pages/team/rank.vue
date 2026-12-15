@@ -4,24 +4,18 @@
       <SubPageHeader back="/pages/team/team" :title="t.rank.pageTitle" plain :action-label="copy.rankRules" :action="() => go('/pages/team/rank-how')" />
       <view class="rank-content">
         <template v-if="rankAvailable">
-          <!-- 身份区（DESIGN 7.5、第 8 节）：V0–V6 为焦点卡（等级色相整体底色）；V7 为卡外星河舞台＋纯色条件卡；V8 为黑金会员卡。
-               隐藏统计时 V7、V8 也回到中性焦点卡（徽章换成 •••• 圆），不从舞台或卡面露出等级。 -->
-          <view v-if="identityKind === 'v7'" class="rank-headbg" :class="{ 'is-solid': !stageUnderHeader, 'is-still': motion.still.value }" aria-hidden="true" />
-          <RankV7Stage v-if="identityKind === 'v7'" :caption="t.rank.currentRank" :theme="theme.resolved"><view ref="headSentinel" class="rank-headbg__sentinel" aria-hidden="true" /></RankV7Stage>
-          <RankV8Card v-else-if="identityKind === 'v8'" :caption="t.rank.currentRank" :top-rank="t.myRank.topRank" />
-          <view v-if="identityKind === 'tier' || prog.next" :class="identityKind === 'tier' ? ['rank-focus', 'nx-tint', `rank-focus--${tierSegment}`] : ['rank-card', 'rank-cond-card']" :style="identityKind === 'tier' ? focusVars : undefined">
-            <view v-if="identityKind === 'tier'" class="rank-identity" :style="{ paddingTop: identityTop + 'px' }">
-              <view class="rank-plate" :style="{ width: canvas + 'px', height: canvas + 'px' }">
-                <template v-if="!visibility.hidden">
-                  <image v-for="src in patternSrcs" :key="src" class="rank-plate__pattern" :src="src" mode="aspectFit" aria-hidden="true" />
-                  <TeamRankEmblem :rank="myRank" :size="canvas" />
-                </template>
-                <view v-else class="rank-plate__private" aria-hidden="true"><text>••••</text></view>
+          <!-- 身份区：V0–V8 都用设计稿的展柜卡（RankCrestCard，徽章舞台实时绘制轨道和微尘），条件另起一张卡。
+               隐藏统计时回到中性焦点卡（徽章换成 •••• 圆），不露出等级。 -->
+          <RankCrestCard v-if="crestRank !== null" :rank="crestRank" :theme="theme.resolved" :caption="t.rank.currentRank" :note="crestRank === 8 ? t.myRank.topRank : undefined" />
+          <view v-if="visibility.hidden || prog.next" :class="visibility.hidden ? ['rank-focus', 'nx-tint', 'rank-focus--hidden'] : ['rank-card', 'rank-cond-card']" :style="visibility.hidden ? focusVars : undefined">
+            <view v-if="visibility.hidden" class="rank-identity" :style="{ paddingTop: hiddenPlate.identityTop + 'px' }">
+              <view class="rank-plate" :style="{ width: hiddenPlate.canvas + 'px', height: hiddenPlate.canvas + 'px' }">
+                <view class="rank-plate__private" aria-hidden="true"><text>••••</text></view>
               </view>
               <text class="rank-identity__caption">{{ t.rank.currentRank }}</text>
-              <text class="rank-identity__num">{{ visibility.hidden ? '••••' : `V${myRank}` }}</text>
+              <text class="rank-identity__num">••••</text>
             </view>
-            <RankConditions v-if="prog.next" :key="String(auth.accountId)" :class="{ 'rank-focus__conditions': identityKind === 'tier' }" :badge="identityKind === 'v7' ? prog.next.v : undefined" :heading="fmt(t.myRank.needFor, { r: nextName })" :tag="gapTag" :tag-tone="reviewPending ? 'warning' : 'neutral'" :hint="countsHint" :rows="nextConditions" :prior="priorConditions" :prior-title="fmt(t.myRank.foldTitle, { n: visibility.mask(priorMissing) })" :hidden="visibility.hidden" :sweep="!motion.still.value">
+            <RankConditions v-if="prog.next" :key="String(auth.accountId)" :class="{ 'rank-focus__conditions': visibility.hidden }" :badge="visibility.hidden ? undefined : prog.next.v" :heading="fmt(t.myRank.needFor, { r: nextName })" :tag="gapTag" :tag-tone="reviewPending ? 'warning' : 'neutral'" :hint="countsHint" :rows="nextConditions" :prior="priorConditions" :prior-title="fmt(t.myRank.foldTitle, { n: visibility.mask(priorMissing) })" :hidden="visibility.hidden" :sweep="!motion.still.value">
               <!-- V8 的两项文字条件（2.3）：只在 v-ranks 的 V8 带 reviewRequired 时列在「另需」下；中性图标，不画环、不计数。 -->
               <template v-if="textConditions.length">
                 <text class="rank-also">{{ t.myRank.condAlso }}</text>
@@ -34,8 +28,8 @@
           <!-- 月薪卡（DESIGN 第 6 节，画板 C、D）：salary 字段存在且 months 不为空时显示；salary 为 null（读取失败）时金额「—」（D9）；没有 salary 字段时按 CA 构图。 -->
           <RankSalaryCard v-if="salary.card" :title="t.myRank.salaryTitle" :view="salary.card" :resend-note="t.myRank.resendNote" :swap="salarySwap && !motion.still.value" :still="motion.still.value || (salaryPhase === 'confirming' && !salaryReceiptInFlight)" />
           <!-- V8 会员页（H0）：月薪卡后是 V8 专享权益（大号）和「你现在的权益」。 -->
-          <RankV8Perks v-if="identityKind === 'v8'" size="hero" :title="fmt(t.myRank.perksCap, { r: 'V8' })" :count="fmt(t.myRank.perksCount, { n: v8Perks.length })" :perks="v8Perks" :theme="theme.resolved" />
-          <view v-if="identityKind === 'v8' && currentBenefits.length" class="rank-section">
+          <RankV8Perks v-if="crestRank === 8" size="hero" :title="fmt(t.myRank.perksCap, { r: 'V8' })" :count="fmt(t.myRank.perksCount, { n: v8Perks.length })" :perks="v8Perks" :theme="theme.resolved" />
+          <view v-if="crestRank === 8 && currentBenefits.length" class="rank-section">
             <view class="rank-section__head"><text class="rank-section__title" role="heading" aria-level="2">{{ t.myRank.myBenefits }}</text></view>
             <view class="rank-card rank-gains">
               <view v-for="gain in currentBenefits" :key="gain.key" class="rank-gain">
@@ -62,7 +56,7 @@
             </view>
           </view>
           <!-- V7：「升到 V8 后」之后接小一号的 V8 专享权益（第 1 节第 4 条）。 -->
-          <RankV8Perks v-if="identityKind === 'v7'" size="small" :title="fmt(t.myRank.perksCap, { r: 'V8' })" :count="fmt(t.myRank.perksCount, { n: v8Perks.length })" :perks="v8Perks" :theme="theme.resolved" />
+          <RankV8Perks v-if="crestRank === 7" size="small" :title="fmt(t.myRank.perksCap, { r: 'V8' })" :count="fmt(t.myRank.perksCount, { n: v8Perks.length })" :perks="v8Perks" :theme="theme.resolved" />
           <view v-if="speedUpRows.length" class="rank-section">
             <NxSection :title="t.myRank.speedUp" />
             <view class="rank-speed">
@@ -131,7 +125,7 @@
           <view class="rank-ladder-below" :style="{ ...belowStyle, paddingBottom: belowReserve ? belowReserve + 'px' : undefined }">
             <!-- V0–V6 用户选中 V8 时，详情卡下接小一号的 V8 专享权益（E2），同样淡入；V7 页面上方「升到 V8 后」后已经有这一块，不再重复。 -->
             <Transition name="rank-fade" :css="detailAnim">
-              <RankV8Perks v-if="detail?.v === 8 && prog.next?.v !== 8 && identityKind !== 'v8' && !visibility.hidden" size="small" :glint-delay="rankTierStyle(8).select.ms" :title="fmt(t.myRank.perksCap, { r: 'V8' })" :count="fmt(t.myRank.perksCount, { n: v8Perks.length })" :perks="v8Perks" :theme="theme.resolved" />
+              <RankV8Perks v-if="detail?.v === 8 && prog.next?.v !== 8 && crestRank !== 8 && !visibility.hidden" size="small" :glint-delay="rankTierStyle(8).select.ms" :title="fmt(t.myRank.perksCap, { r: 'V8' })" :count="fmt(t.myRank.perksCount, { n: v8Perks.length })" :perks="v8Perks" :theme="theme.resolved" />
             </Transition>
             <text v-if="!detail" class="rank-ladder-hint">{{ t.myRank.expandRank }}</text>
           </view>
@@ -182,11 +176,10 @@ import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import NxHintBubble from "@/components/ui/nx-hint-bubble.vue";
 import RankConditions, { type RankConditionRow } from "@/components/team/rank-conditions.vue";
 import RankSalaryCard from "@/components/team/rank-salary-card.vue";
-import RankV7Stage from "@/components/team/rank-v7-stage.vue";
-import RankV8Card from "@/components/team/rank-v8-card.vue";
+import RankCrestCard from "@/components/team/rank-crest-card.vue";
 import RankV8Perks from "@/components/team/rank-v8-perks.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
-import { CHASSIS_QUERY_SCOPE, useLoopsInView } from "@/composables/use-loops-in-view";
+import { CHASSIS_QUERY_SCOPE } from "@/composables/use-loops-in-view";
 import { advisorChatRoute } from "@/lib/advisor-chat-route";
 import { useConversations } from "@/store/conversations";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
@@ -275,23 +268,10 @@ watch(() => [auth.accountId, rankAvailable.value, visibility.hidden, myRank.valu
   }
 }, { immediate: true });
 
-// ── 焦点卡身份区（DESIGN 7.2、7.5；隐藏统计时中性取值、徽章换成 •••• 圆）──
-// V7 星河舞台、V8 黑金会员卡（第 8 节）；隐藏统计时回到中性焦点卡。
-const identityKind = computed<'tier' | 'v7' | 'v8'>(() => visibility.hidden ? 'tier' : myRank.value === 7 ? 'v7' : myRank.value === 8 ? 'v8' : 'tier');
-// V7 页头底色（8.1 第 2 条）：舞台底部滚到页头下面时，页头下面一层无模糊的页面底色淡入（200ms）。哨兵在舞台底部往上一个页头高的位置。
-const { elRef: headSentinel, running: stageUnderHeader } = useLoopsInView('.rank-headbg__sentinel');
-const tierStyle = computed(() => rankTierStyle(myRank.value));
-const tierSegment = computed(() => visibility.hidden ? 'hidden' : tierStyle.value.segment);
+// ── 身份区：设计稿展柜卡；隐藏统计时为中性焦点卡（V0 的取值、徽章换成 •••• 圆）──
+const crestRank = computed(() => visibility.hidden ? null : myRank.value);
+const hiddenPlate = rankTierStyle(0);
 const focusVars = computed(() => rankTierVars(myRank.value, theme.resolved, visibility.hidden));
-const canvas = computed(() => visibility.hidden ? rankTierStyle(0).canvas : tierStyle.value.canvas);
-const identityTop = computed(() => visibility.hidden ? rankTierStyle(0).identityTop : tierStyle.value.identityTop);
-const patternSrcs = computed(() => {
-  const pattern = tierStyle.value.pattern;
-  if (pattern === 'rings') return [rankAsset(RANK_ASSETS.patternRings, theme.resolved)];
-  if (pattern === 'lattice') return [rankAsset(RANK_ASSETS.patternLattice, theme.resolved)];
-  if (pattern === 'lattice-sparkles') return [rankAsset(RANK_ASSETS.patternLattice, theme.resolved), rankAsset(RANK_ASSETS.sparkles, theme.resolved)];
-  return [];
-});
 const nextName = computed(() => visibility.mask(prog.value.next ? `V${prog.value.next.v}` : ''));
 
 // ── 条件区（DESIGN 第 4 节条件行、2.2 计数、2.6 提示）──
@@ -775,7 +755,6 @@ useAutoRecovery({
 .rank-plate { position:relative;isolation:isolate;display:grid;place-items:center;flex:none;margin-bottom:12px; }
 /* 光晕：等级色相按 --halo 占比的径向渐变，直径为画布的 1.6 倍；纹样为画布的 1.7 倍。都以徽章为中心，静态，不用模糊滤镜。 */
 .rank-plate::before { content:"";position:absolute;left:-30%;top:-30%;width:160%;height:160%;z-index:-1;border-radius:50%;background:radial-gradient(closest-side,color-mix(in srgb,var(--tier-hue) var(--halo),transparent),transparent);pointer-events:none; }
-.rank-plate__pattern { position:absolute;left:50%;top:50%;z-index:-1;width:170%;height:170%;transform:translate(-50%,-50%);pointer-events:none; }
 .rank-plate__private { display:grid;place-items:center;width:100%;height:100%;border-radius:50%;background:var(--v5-surface-3);color:var(--v5-ink-2);font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .rank-identity__caption { font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);color:var(--v5-ink-3); }
 .rank-identity__num { font:500 var(--ui-type-display-title)/var(--ui-type-display-title-lh) var(--font-metric);letter-spacing:-.02em;color:var(--tier-num-color);background-image:var(--tier-num-fill);-webkit-background-clip:text;background-clip:text; }
@@ -836,13 +815,9 @@ useAutoRecovery({
 .rank-loading__item .rank-loading__bar--name { width:28px;height:10px; }
 /* V7 页头底色（8.1 第 2 条）：页头在星河上透明；舞台底部滚到页头下面后，页头下面一层无模糊的页面底色淡入 200ms linear。 */
 /* 高度为 0 的粘性层，底色画在伪元素上：不占流，也不与舞台的负外边距折叠。 */
-.rank-headbg { position:sticky;top:0;z-index:49;height:0;margin:0 -16px;pointer-events:none; }
-.rank-headbg::before { content:"";position:absolute;left:0;right:0;top:0;height:56px;background:var(--v5-bg);opacity:0;transition:opacity 200ms linear; }
-.rank-headbg.is-solid::before { opacity:1; }
-.rank-headbg.is-still::before { transition:none; }
-.rank-headbg__sentinel { position:absolute;left:0;bottom:84px;width:1px;height:1px;pointer-events:none; }
 /* V7 纯色条件卡（.hero--cond）：舞台是本屏区焦点，条件区改为纯色卡。 */
 .rank-cond-card { padding:16px 20px; }
+.rank-crest-card + .rank-cond-card { margin-top:var(--ui-space-card-gap); }
 .rank-cond-card__footer { margin-top:12px;padding-top:0;min-height:44px;justify-content:flex-end; }
 /* 「另需」文字条件（2.3）：12/16 ink-3 小标题；行＝28px 中性圆＋16px 图形｜名称，右侧空。 */
 .rank-also { display:block;margin-top:10px;font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);color:var(--v5-ink-3); }
