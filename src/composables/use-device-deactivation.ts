@@ -1,6 +1,7 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import { useT } from "@/i18n/use-t";
-import { fmt } from "@/i18n/format";
+import { dateLocale, fmt } from "@/i18n/format";
+import { formatGiftTrialEndedAt } from "@/components/earn/gift-trial-display";
 import { deviceName } from "@/lib/device-copy";
 import { canControlDevice } from "@/lib/device-control-platform";
 import { isGiftTrialDevice } from "@/lib/device-slot-policy";
@@ -44,11 +45,12 @@ export function useDeviceDeactivation() {
     const confirmation = giftTrialConfirmation.value;
     if (!confirmation || giftTrialSubmitting.value) return;
     try {
-      await app.stopGiftTrial(confirmation.target, confirmation.account, result => {
+      await app.stopGiftTrial(confirmation.target, confirmation.account, (result, endedAt) => {
         const copy = t.value.giftTrial;
         if (result === "not-applied") toast.warn(copy.stopNotApplied, copy.stillRunning);
         else if (result === "changed") toast.warn(copy.stopChanged);
         else if (result === "rejected") toast.warn(copy.stopFailed);
+        else if (result === "expired") toast.success(copy.endedTitle, formatGiftTrialEndedAt("EXPIRED", endedAt, copy, dateLocale()));
         else toast.success(copy.endedTitle);
       });
     } finally {

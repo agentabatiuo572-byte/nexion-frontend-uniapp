@@ -385,7 +385,7 @@ function freezeComputeShareDevice(d: Device): Device {
 type GiftTrialStop = {
   status: "submitting" | "pending";
   version: number;
-  notify: (result: "ended" | "not-applied" | "rejected" | "changed") => void;
+  notify: (result: "ended" | "expired" | "not-applied" | "rejected" | "changed", endedAt?: number) => void;
 };
 
 export const useApp = defineStore("app", () => {
@@ -919,7 +919,7 @@ export const useApp = defineStore("app", () => {
       giftTrialStops.delete(id);
       finishDeviceCommand(accountKey.value, "deactivate", id, stop.version);
       if (result.state === "ACTIVE") stop.notify("not-applied");
-      else if (result.reason === "USER_STOPPED" && !showingGiftTrialDetail(id)) stop.notify("ended");
+      else if (!showingGiftTrialDetail(id)) stop.notify(result.reason === "EXPIRED" ? "expired" : "ended", result.endedAt);
     }
     if (stop || (result.state === "ENDED" && !alreadyEnded && (row || held))) {
       invalidateRemoteTaskAssignments();
