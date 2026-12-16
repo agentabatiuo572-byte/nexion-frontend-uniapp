@@ -67,7 +67,7 @@ import { showNativeRegistrationSuccess } from "@/auth/registration-welcome-gift"
 import { navReset, navTo } from "@/lib/route";
 import { toast } from "@/store/ui";
 import { useLocaleStore } from "@/store/locale";
-import { ApiError } from "@/api/errors";
+import { ApiError, isAmbiguousOutcome } from "@/api/errors";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
@@ -380,8 +380,11 @@ async function complete(captchaTicket?: string) {
         // ambiguous completion, including recovery after this flow has expired.
         cancel(); message.value = t.value.login.unknownAttempt;
       } else if (cause instanceof ApiError && ["USER_CAPTCHA_REQUIRED", "USER_CAPTCHA_TICKET_INVALID"].includes(cause.message)) showCaptcha.value = true;
-      else if (!sponsorRefused(cause)) {
-        if (props.intent === "LOGIN" && cause instanceof ApiError && ["auth", "business", "http"].includes(cause.kind)) {
+      else if (props.intent !== "LOGIN" && cause instanceof ApiError && cause.message === "OAUTH_LOGIN_EXPIRED") {
+        cancel(); toast.error(errorMessage(cause));
+      } else if (!sponsorRefused(cause)) {
+        // A settled refusal of this login ends the flow and stays on the page; a server or network failure keeps it for a retry.
+        if (props.intent === "LOGIN" && cause instanceof ApiError && !isAmbiguousOutcome(cause)) {
           closeOwnedFlow();
           message.value = errorMessage(cause);
         } else toast.error(errorMessage(cause));
