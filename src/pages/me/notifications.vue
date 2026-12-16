@@ -1160,6 +1160,7 @@ function invalidatePendingIntents() {
 
 function invalidatePage() {
   pageVisible.value = false;
+  importantNotice.cancelManualPreload();
   closeEarningDetail();
   releaseActiveRefresh();
   invalidatePendingIntents();

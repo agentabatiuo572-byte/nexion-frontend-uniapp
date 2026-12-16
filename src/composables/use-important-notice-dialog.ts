@@ -30,6 +30,6 @@ export function useImportantNoticeDialog(active: () => boolean) {
     };
   }, { immediate: true, flush: "post" });
 
-  return { snapshot, notice, shown: store.shown, level, advisor, avatarFailed, copy: computed(() => store.copy), busy: computed(() => store.busy),
+  return { snapshot, notice, presented: computed(() => store.presented), shown: store.shown, level, advisor, avatarFailed, copy: computed(() => store.copy), busy: computed(() => store.busy),
     act: store.act, dismiss: store.dismiss };
 }
