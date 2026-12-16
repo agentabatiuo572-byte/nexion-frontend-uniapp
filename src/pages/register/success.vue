@@ -10,7 +10,7 @@
         <view class="rs-content">
           <!-- The result head is the shared NxResultHead (03 §3.6.1): 56px success circle, title, one line. The page focuses its title. -->
           <!-- #ifdef H5 -->
-          <NxResultHead class="rs-head" tone="success" :live="false" :title="downloadOnly ? t.register.doneOfficialDownloadLink : t.register.doneTitle" :description="downloadOnly ? t.phonePolicy.webNotice : subLine" />
+          <NxResultHead class="rs-head" tone="success" :live="false" :title="downloadOnly ? t.register.doneOfficialDownloadTitle : t.register.doneTitle" :description="downloadOnly ? t.register.doneOfficialDownloadSub : subLine" />
           <!-- #endif -->
           <!-- #ifndef H5 -->
           <NxResultHead class="rs-head" tone="success" :live="false" :title="t.register.doneTitle" :description="subLine" />
@@ -73,7 +73,8 @@
             <text v-if="!item.url" class="rs-platform-download__pending">{{ t.register.donePackagePending }}</text>
           </view>
         </view>
-        <text class="rs-h5-download__hint">{{ t.register.doneOfficialDownloadHint }}</text>
+        <!-- Download mode: the title names the page and the link names where it goes (06 §6.1), so no hint repeats them. -->
+        <text v-if="!downloadOnly" class="rs-h5-download__hint">{{ t.register.doneOfficialDownloadHint }}</text>
         <view
           v-if="officialDownloadUrl"
           class="rs-h5-download__action active-press"
@@ -82,11 +83,11 @@
           @click="openOfficialDownload"
           @keydown.enter.prevent="openOfficialDownload"
         >
-          <text class="rs-h5-download__action-text">{{ t.register.doneOfficialDownloadLink }}</text>
+          <text class="rs-h5-download__action-text">{{ downloadOnly ? t.register.doneOfficialDownloadSite : t.register.doneOfficialDownloadLink }}</text>
           <view class="rs-h5-download__arrow" aria-hidden="true"><NxIcon name="arrow-up-right" /></view>
         </view>
         <view v-else class="rs-h5-download__action rs-h5-download__action--disabled" role="status" aria-disabled="true">
-          <text class="rs-h5-download__pending">{{ t.register.doneOfficialDownloadPending }}</text>
+          <text class="rs-h5-download__pending">{{ downloadOnly ? t.register.doneOfficialDownloadSitePending : t.register.doneOfficialDownloadPending }}</text>
         </view>
       </view>
       <!-- #endif -->
