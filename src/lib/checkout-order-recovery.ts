@@ -5,7 +5,8 @@ import { readAccountRow, writeAccountRow, releaseAccountCommandKey, type Account
 const KEY = "nexgrid-checkout-server-order-recovery-v1";
 const COMMANDS_KEY = "nexgrid-remote-checkout-commands-v1";
 type Pointer = { productNo: string; orderNo: string; intent: string; commandKey: string;
-  tradeinQuote?: CanonicalTradeinQuote; tradeinResult?: CanonicalTradeinResult; tradeinCommandSubmitted?: boolean; tradeinInputChanged?: boolean };
+  tradeinQuote?: CanonicalTradeinQuote; tradeinResult?: CanonicalTradeinResult; tradeinCommandSubmitted?: boolean; tradeinInputChanged?: boolean;
+  tradeinOriginal?: { intentNo: string; commandKey?: string } };
 export type CheckoutTradeinRecovery = Pointer & { tradeinQuote: CanonicalTradeinQuote };
 export function hasKnownCheckoutTradeinStatus(quote: CanonicalTradeinQuote): boolean {
   return quote.targetDeviceStatus === "ACTIVE" || quote.targetDeviceStatus === "INACTIVE";
@@ -28,11 +29,13 @@ export function rememberCheckoutOrder(accountKey: string, pointer: Pointer): voi
   const row = readAccountRow<Row>(KEY, accountKey, true);
   if (row?.orders?.[pointer.productNo]?.tradeinQuote
       && row.orders[pointer.productNo].commandKey !== pointer.commandKey) throw new Error("CHECKOUT_RECOVERY_PENDING");
-  if (!writeAccountRow(KEY, accountKey, { orders: { ...row?.orders, [pointer.productNo]: pointer } })
-      || readAccountRow<Row>(KEY, accountKey)?.orders?.[pointer.productNo]?.orderNo !== pointer.orderNo
-      || readAccountRow<Row>(KEY, accountKey)?.orders?.[pointer.productNo]?.commandKey !== pointer.commandKey
-      || readAccountRow<Row>(KEY, accountKey)?.orders?.[pointer.productNo]?.tradeinCommandSubmitted !== pointer.tradeinCommandSubmitted
-      || readAccountRow<Row>(KEY, accountKey)?.orders?.[pointer.productNo]?.tradeinInputChanged !== pointer.tradeinInputChanged) {
+  if (!writeAccountRow(KEY, accountKey, { orders: { ...row?.orders, [pointer.productNo]: pointer } }))
+    throw new Error("ACCOUNT_COMMAND_STORAGE_UNAVAILABLE");
+  const saved = readAccountRow<Row>(KEY, accountKey)?.orders?.[pointer.productNo];
+  if (!saved || saved.orderNo !== pointer.orderNo || saved.commandKey !== pointer.commandKey
+      || saved.tradeinCommandSubmitted !== pointer.tradeinCommandSubmitted || saved.tradeinInputChanged !== pointer.tradeinInputChanged
+      || saved.tradeinOriginal?.intentNo !== pointer.tradeinOriginal?.intentNo
+      || saved.tradeinOriginal?.commandKey !== pointer.tradeinOriginal?.commandKey) {
     throw new Error("ACCOUNT_COMMAND_STORAGE_UNAVAILABLE");
   }
 }
@@ -65,6 +68,10 @@ export function readCheckoutTradein(accountKey: string, productNo: string): Chec
   const pointer = row.orders?.[productNo];
   if (!pointer?.tradeinQuote) return null;
   const quote = pointer.tradeinQuote;
+  const original = pointer.tradeinOriginal;
+  if (original !== undefined && (!original || typeof original.intentNo !== 'string' || !original.intentNo.trim()
+      || original.commandKey !== undefined && (typeof original.commandKey !== 'string' || !original.commandKey.trim())))
+    throw new Error('CHECKOUT_RECOVERY_SCOPE_CHANGED');
   if (pointer.productNo !== productNo || quote.targetProductNo !== productNo
       || (pointer.tradeinCommandSubmitted !== undefined && typeof pointer.tradeinCommandSubmitted !== 'boolean')
       || typeof pointer.commandKey !== "string" || !pointer.commandKey.trim()
