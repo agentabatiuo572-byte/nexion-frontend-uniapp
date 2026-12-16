@@ -40,7 +40,7 @@
           <view v-for="(w, k) in slot" :key="w.code" class="earn-market__face" :class="{ 'earn-market__face--on': k === step % slot.length }">
             <text class="earn-market__name">{{ workloadCopy(w).name }}</text>
             <text class="earn-market__unit">{{ workloadCopy(w).unit }}</text>
-            <text class="earn-market__price">{{ w.price === null ? "—" : formatUsd(w.price, 'detail') }}</text>
+            <text class="earn-market__price" :class="{ 'earn-market__price--long': w.price !== null && formatUsd(w.price, 'detail').length > 9 }">{{ w.price === null ? "—" : formatUsd(w.price, 'detail') }}</text>
             <text class="earn-market__delta" :class="w.delta === null ? undefined : arrow(w)" :style="{ color: arrowColor(w) }"><text v-if="w.delta !== null && shownDelta(w.delta) !== 0" class="nx-sr-only">{{ w.delta > 0 ? "+" : "−" }}</text>{{ w.delta === null ? "—" : `${Math.abs(shownDelta(w.delta)).toFixed(1)}%` }}</text>
             <text v-if="w.flagshipDelta !== null" class="earn-market__flagship">{{ en.market.flagshipRow }} <text class="earn-market__flagship-delta" :class="trendClass(w.flagshipDelta)"><text v-if="trendClass(w.flagshipDelta)" class="nx-sr-only">{{ w.flagshipDelta > 0 ? "+" : "−" }}</text>{{ Math.abs(shownDelta(w.flagshipDelta)).toFixed(1) }}%</text></text>
             <view v-if="w.spark.length > 1" class="earn-market__spark"><svg data-native-svg class="earn-market-spark" width="100%" height="100%" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><polyline :points="sparkPoints(w.spark)" fill="none" :stroke="arrowColor(w)" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round" /></svg></view>
@@ -261,7 +261,10 @@ function goDetail(productNo: string) {
 .earn-market__name { font: var(--ui-type-meta-weight) var(--earn-market-name-size)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .earn-market__unit { font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Market list price: list-title size and line height, JetBrains Mono 500 (10.1, 01 §1.2). */
-.earn-market__price { margin-top: 8px; font: 500 var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-metric); color: var(--v5-ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* A long price steps down to the aux figure size, and one still wider than the tile wraps inside it, so it stays whole and never
+   runs under the next tile (01 §1.2: shrink first, then a complete readable display; the home board's ellipsis points here). */
+.earn-market__price { margin-top: 8px; font: 500 var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-metric); color: var(--v5-ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.earn-market__price--long { font-size: var(--ui-type-meta); }
 .earn-market__delta { font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-metric); white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* A label, not a status: neutral aux ink (01 §1.1.1 rule 4); its change keeps the trend colour. */
 .earn-market__flagship { margin-top: 2px; font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); overflow-wrap: break-word; }
