@@ -25,7 +25,6 @@ import { createCheckoutFlowFixture } from './lib/checkout-flow-fixture.mjs';
 import { previewPurchaseCashier } from './lib/purchase-payment-preview-fixture.mjs';
 import { recordDemoTaskCancellation } from './lib/prototype-demo-auxiliary.mjs';
 import { createMeEntryDotsFixture } from './lib/me-entry-dots-fixture.mjs';
-import { createPaymentPinFlowFixture } from './lib/payment-pin-flow-fixture.mjs';
 import { applyDemoOrderTopupEvent, applyDemoOrderTopupScene, demoOrderTopupResponse, planDemoOrderTopupScene } from './lib/prototype-demo-order-topup.mjs';
 import { demoTradeinRecovery, tradeinRecoveryStates } from './lib/prototype-demo-tradein-recovery.mjs';
 import { demoRankSalaryCommand, isRankSalaryCommand } from './lib/prototype-demo-rank-salary.mjs';
@@ -37,6 +36,8 @@ const state=structuredClone(demoDefaults),routes=[],init=[];
 if(process.env.DEMO_STATE_FILE){
   const saved=JSON.parse(await readFile(process.env.DEMO_STATE_FILE,'utf8')).state;
   Object.assign(state,saved,{walletLegacySeed:saved.walletLegacySeed??!saved.walletMovements});
+  // Legacy snapshots put unscoped trade-in receipts in the general promotion command table.
+  for(const [key,entry] of Object.entries(state.commands??{}))if(entry.operation==='tradeinSubmit')delete state.commands[key];
   restoreSupportConversationNumbers(state);
   for(const assignment of Object.values(saved.cancelledReplacementAssignments??{})){
     for(const task of assignment.recentTasks){
@@ -71,14 +72,13 @@ seedDemoDayOneClaim(state,previewSelectedAccountId(state),startedAt);
 seedLongBankOrder(state,startedAt,unreservedBankQuote);
 let locale='zh';
 demoFleetFacts(new URL('http://127.0.0.1:'+port),locale,state);
-// Purchases need the payment PIN and order commands, so the preview models them
-// unless DEMO_CHECKOUT_FLOW=0.
+// Wallet trade-ins and PIN verification stay together even when order checkout is disabled.
 // Continue from an imported epoch, so the first scenario change never reuses it.
 let scenarioEpoch=state.scenarioEpoch??0;
-const checkoutFlow=process.env.DEMO_CHECKOUT_FLOW!=='0'?createCheckoutFlowFixture(state,()=>locale,meEntryDots.orderProjection):null;
-// Keep trial wallet authorization available when the full checkout fixture is disabled.
-const trialPin=createPaymentPinFlowFixture();
-Object.assign(trialPin.state,{loggedIn:true,password:'246802',version:1});
+const walletFlow=createCheckoutFlowFixture(state,()=>locale,meEntryDots.orderProjection);
+const checkoutFlow=process.env.DEMO_CHECKOUT_FLOW!=='0'?walletFlow:null;
+// Preserve the Lite trial wallet's preconfigured credential in this mode.
+if(!checkoutFlow)Object.assign(walletFlow.pin.state,{password:'246802',version:1});
 const fixtureFor=(url,request)=>{
   if(['/api/app/team/quota','/api/store/purchase-eligibility'].includes(url.pathname))checkoutFlow?.observePayments();
   return demoFixture(url,locale,state,{...request,originalTrialPurchase:checkoutFlow?.originalTrialPurchase});
@@ -427,7 +427,7 @@ const server=http.createServer(async(req,res)=>{
         }
         if(update.reset||scenarioChange){
           state.scenarioEpoch=++scenarioEpoch;
-          checkoutFlow?.syncScenario();
+          walletFlow.syncScenario();
           trialLifecycle.reset();
           tradeinRecoverySeed=undefined;
           delete state.tradeinRecoveryState;
@@ -593,6 +593,11 @@ const server=http.createServer(async(req,res)=>{
     if(/^\/(api|auth)\//.test(url.pathname)) {
       const page=req.headers['x-preview-scenario'];
       if(page&&page!==scenarioId())return refuseStale();
+      if(['/api/app/trade-in/quote','/api/app/trade-in/eligibility','/api/app/trade-in/capacity-quote'].includes(url.pathname)){
+        const buyer=previewAccountId(state,req.headers);
+        if(!buyer)return sendJson(res,{code:401,message:'AUTH_REQUIRED',data:null},401);
+        if(buyer!==demoPurchasingAccountId(state))return sendJson(res,{code:403,message:'PREVIEW_PURCHASE_ACCOUNT_REQUIRED',data:null},403);
+      }
       if((url.pathname==='/api/legal/risk-disclosure/current'||url.pathname==='/api/legal/risk-disclosure/acknowledgment'
         ||(req.method==='GET'&&(url.pathname==='/api/store/catalog'||url.pathname==='/api/store/purchase-eligibility'))
         ||url.pathname==='/api/stakes'||url.pathname==='/api/stakes/open-status')
@@ -629,20 +634,16 @@ const server=http.createServer(async(req,res)=>{
         const data=meEntryDots.cancelOrder(previewAccountId(state,req.headers),req.headers['idempotency-key']);
         return sendJson(res,{code:0,message:'OK',data});
       }
-      if(checkoutFlow?.handles(url.pathname)){
+      if(walletFlow.handlesWallet(url.pathname)||checkoutFlow?.handles(url.pathname)
+        ||(req.method==='GET'&&url.pathname==='/api/orders'&&previewAccountId(state,req.headers)!==demoPurchasingAccountId(state))){
         let raw='';for await(const chunk of req)raw+=chunk;
         if(staleWrite())return refuseStale();
-        const response=await checkoutFlow.handle(url,{method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>raw?JSON.parse(raw):{}});
+        const response=await walletFlow.handle(url,{method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>raw?JSON.parse(raw):{}});
         if(response.drop){res.destroy();return;}
         const data=response.data;
         const trialSuccess=response.status===200&&(url.pathname==='/api/trial/convert'
           || data?.kind==='TRIAL_CONVERT'||data?.kind==='trial-convert');
         return sendJson(res,{code:response.status===200?0:response.status,message:trialSuccess?'success':response.message,data},response.status);
-      }
-      if(/^\/api\/app\/(security\/payment-password|payment-commands\/)/.test(url.pathname)){
-        let raw='';for await(const chunk of req)raw+=chunk;
-        const response=trialPin.handle(url,{method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>raw?JSON.parse(raw):{}});
-        return sendJson(res,{code:response.status===200?0:response.status,message:response.message,data:response.data},response.status);
       }
       if(isRankSalaryCommand(url.pathname,req.method)){
         let request=null;

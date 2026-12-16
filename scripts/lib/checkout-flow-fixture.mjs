@@ -7,11 +7,21 @@ import {demoPurchasingAccountId,previewAccountId} from './prototype-demo-identit
 import {registerTrialOriginalPayment,trialPurchaseOptionsEnabled} from './prototype-demo-trial.mjs';
 
 export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeOrders) {
-  const pin = createPaymentPinFlowFixture();
-  pin.state.loggedIn = true;
+  // A scenario has one purchasing account. Its credential survives a scenario reset, never a change of owner.
+  const pins = new Map();
+  function buyerPin() {
+    const buyer = demoPurchasingAccountId(state);
+    if (!pins.has(buyer)) {
+      const fixture = createPaymentPinFlowFixture();
+      fixture.state.loggedIn = true;
+      pins.set(buyer, fixture);
+    }
+    return pins.get(buyer);
+  }
+  let pin = buyerPin();
   const receipts = new Map();
   const orderCreates = new Map();
-  const failedTradeins = new Map();
+  const tradeinInputs = new Map();
   const hiddenOrders = new Set();
   const hideCommands = new Map();
   const ordersWithWalletCommands = new Set();
@@ -31,8 +41,9 @@ export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeO
     ['/api/app/trade-in/capacity-keep', 'capacity-keep'],
   ]);
   const hidePath = /^\/api\/(?:app\/)?orders\/([^/]+)\/hide$/;
-  const handles = path => hidePath.test(path) || /^\/api\/(orders(?:\/|$)|promotion-commands\/|app\/(security\/payment-password|payment-commands\/))/.test(path)
-    || path==='/api/trial/convert' || tradeinCommands.has(path) || external.handles(path);
+  const handlesWallet = path => tradeinCommands.has(path) || /^\/api\/app\/(security\/payment-password|payment-commands\/)/.test(path);
+  const handles = path => hidePath.test(path) || /^\/api\/(orders(?:\/|$)|promotion-commands\/)/.test(path)
+    || path==='/api/trial/convert' || handlesWallet(path) || external.handles(path);
   // A reset or scenario change starts a fresh account: replayed receipts and payment command receipts belong to the
   // old one. The PIN's own setup/change commands belong to the credential, which stays.
   let epoch = state.scenarioEpoch;
@@ -41,14 +52,15 @@ export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeO
     if (epoch !== state.scenarioEpoch) {
       epoch = state.scenarioEpoch; receipts.clear();
       orderCreates.clear();
-      failedTradeins.clear();
+      tradeinInputs.clear();
       hiddenOrders.clear();
       hideCommands.clear();
       ordersWithWalletCommands.clear();
       orderListScene = undefined;
       nextHideFailure = undefined;
       omitCancelReceipt = omitWalletReceipt = failOrderRead = failTradeinSubmit = undefined;
-      for (const key of pin.commands.keys()) if (!key.startsWith('security:')) pin.commands.delete(key);
+      pin.resetPayments();
+      pin = buyerPin();
     }
   }
   const isExpired = order => order.orderStatus === 'EXPIRED' && order.paymentStatus === 'EXPIRED';
@@ -291,7 +303,12 @@ export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeO
     const headers = request.headers();
     const hide = path.match(hidePath);
     if (hide && method === 'POST') return hideOrder(url, request, decodeURIComponent(hide[1]).trim(), previewAccountId(state, headers), key);
-    const owner = handlesOrder ? previewAccountId(state, headers) : null;
+    const owner = previewAccountId(state, headers);
+    if (handlesWallet(path) && owner !== demoPurchasingAccountId(state)) {
+      if (path.startsWith('/api/app/payment-commands/')) return {status:404,message:'PURCHASE_PAYMENT_INTENT_NOT_FOUND',data:null};
+      return owner ? {status:403,message:'PREVIEW_PURCHASE_ACCOUNT_REQUIRED',data:null}
+        : {status:401,message:'AUTH_REQUIRED',data:null};
+    }
     if (handlesOrder && path !== '/api/orders/commands' && owner !== demoPurchasingAccountId(state)) {
       if (!owner) return {status:403,message:'USER_SUBJECT_REQUIRED',data:null};
       // The selected purchasing account owns this scenario's orders and purchase commands.
@@ -367,7 +384,6 @@ export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeO
     }
     const paymentCommand = path.match(/^\/api\/app\/payment-commands\/(order-pay|trial-convert|trade-in|capacity-replace|capacity-keep)\/(.+)$/);
     if (paymentCommand) {
-      if (!external.ownsPreviewPayments(request)) return {status:404,message:'PURCHASE_PAYMENT_INTENT_NOT_FOUND',data:null};
       const [,kind,encodedKey] = paymentCommand, commandKey = decodeURIComponent(encodedKey);
       if (state.paymentState === 'read-error' && pin.commands.has(kind+':'+commandKey)) return pin.handle(url, request);
       const original=state.trialBalancePurchase;
@@ -399,29 +415,28 @@ export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeO
       if (method !== 'POST') return fail(405,'METHOD_NOT_ALLOWED');
       if (!key) return fail(422,'IDEMPOTENCY_KEY_REQUIRED');
       const command = kind + ':' + key, recorded = pin.commands.get(command);
-      const input = request.postDataJSON();
-      const tradeinKey = kind === 'trade-in' ? JSON.stringify([previewAccountId(state, headers), key]) : null;
-      let digest;
-      if (tradeinKey && (failTradeinSubmit || failedTradeins.has(tradeinKey))) {
+      const input = request.postDataJSON() ?? {};
+      if (kind === 'trade-in') {
+        const tradeinKey = JSON.stringify([owner, key]);
         // AppTradeinSubmitRequest excludes the PIN, credential version and attempt number.
-        digest = createHash('sha256').update(JSON.stringify([
+        const digest = createHash('sha256').update(JSON.stringify([
           input.sourceDeviceId, input.targetProductId, input.targetProductNo,
           input.expectedPayableUsdt, input.expectedDiscountUsdt, input.expectedSourceVersion,
         ])).digest('hex');
-        const prior = failedTradeins.get(tradeinKey);
+        const prior = tradeinInputs.get(tradeinKey);
         if (prior && prior !== digest) return fail(409, 'PAYMENT_COMMAND_INPUT_CHANGED');
+        tradeinInputs.set(tradeinKey, digest);
       }
       if (recorded) return recorded.status === 'SUCCEEDED' ? ok(recorded.receipt) : fail(recorded.code,recorded.message);
-      const authorization = pin.authorize(input);
+      const authorization = kind === 'trade-in' ? pin.authorizeTradein(input, key) : pin.authorize(input);
       if (authorization.status !== 200) return authorization;
       if (kind === 'trade-in' && failTradeinSubmit) {
         // Rolled back after PIN verification: no receipt, wallet debit or device change.
-        failedTradeins.set(tradeinKey, digest);
         failTradeinSubmit = false;
         return fail(500, 'INTERNAL_SERVER_ERROR');
       }
       let receipt;
-      try { receipt = demoFixture(url,locale(),state,request); }
+      try { receipt = demoFixture(url,locale(),state,{...request,walletAuthorized:true}); }
       catch (error) {
         if (!error.status) throw error;
         pin.commands.set(command,{kind,commandKey:key,status:'REJECTED',canResumeSameKey:false,code:error.status,message:error.message,receipt:null});
@@ -513,7 +528,7 @@ export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeO
     order.expiresAt = deadline;
     if (order.promotionQuoteId) order.payBy = new Date(deadline).toISOString();
   }
-  return {handles,handle,pin,syncScenario,resetOrderHides,paginateOrderPage,delayCreate:configureCreateDelay,seedRemoteOrderPayment:external.seedRemoteOrderPayment,observePayments:external.observePayments,
+  return {handles,handlesWallet,handle,get pin(){return pin;},syncScenario,resetOrderHides,paginateOrderPage,delayCreate:configureCreateDelay,seedRemoteOrderPayment:external.seedRemoteOrderPayment,observePayments:external.observePayments,
     originalTrialPurchase,setTrialPurchaseSample,
     expireOrderPayment:external.expireOrderPayment, observeLateOrderPayment:external.observeLateOrderPayment,
     confirmLateOrderPayment:external.confirmLateOrderPayment, topupIntent:external.topupIntent,
