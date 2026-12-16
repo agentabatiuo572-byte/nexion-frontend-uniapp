@@ -63,7 +63,7 @@ import UsdtCoin from "@/components/ui/usdt-coin.vue";
 import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { onShow, onHide, onUnload } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -170,6 +170,12 @@ const failedResult = ref(false);
 // Use the approved per-method reading state here when its presentation is ready.
 const pageResult = computed(() => failedResult.value && !pending.value && !policy.value);
 watch([readFailed, recoveryKnown], ([failed, known]) => { if (known) failedResult.value = false; else if (failed) failedResult.value = true; });
+// A read that recovers on its own removes the result title; when focus sat on it, move it to the first method now shown
+// instead of letting it drop to the page (DS-A13). Runs before the update, while the title is still in the page.
+watch(pageResult, (shown, wasShown) => {
+  if (shown || !wasShown || typeof document === "undefined" || document.activeElement?.id !== "withdraw-methods-result") return;
+  void nextTick(() => document.querySelector<HTMLElement>(".withdraw-methods :is(.method, .nx-list-row):not([aria-disabled='true']), #withdraw-methods-none")?.focus());
+});
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval> | undefined;
 watch(failedResult, (shown) => {
