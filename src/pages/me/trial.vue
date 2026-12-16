@@ -103,7 +103,7 @@
                  bare number and still names its unit to screen readers (03 §3.6.1). -->
             <view class="trial-rows__head" aria-hidden="true"><text>{{ purchase.payGroup }}</text><text class="trial-rows__unit">USDT</text></view>
             <view class="trial-rows" role="group" :aria-label="purchase.payGroup">
-              <view class="trial-row"><view class="trial-row__label"><text>{{ earlySaving ? detail.unitPrice : ticketDeviceName }}</text><text v-if="claimPriceDiffers" class="trial-row__claim">{{ detail.claimPrice }}</text></view><text class="trial-row__value">{{ formatGroupedAmount(purchaseQuote.priceUSD) }}<text class="nx-sr-only">&nbsp;USDT</text></text></view>
+              <view class="trial-row"><view class="trial-row__label"><text>{{ earlySaving ? detail.unitPrice : ticketDeviceName }}</text><text v-if="claimPriceDiffers" class="trial-row__claim">{{ detail.claimPrice }}</text></view><text class="trial-row__value">{{ visibility.mask(formatGroupedAmount(purchaseQuote.priceUSD)) }}<text class="nx-sr-only">&nbsp;USDT</text></text></view>
               <view v-if="ticketDiscounts.promo > 0" class="trial-row"><view class="trial-row__label">{{ promoLabel }}<NxTag class="trial-limit-tag" tone="warning">{{ detail.limitedTag }}</NxTag></view><text class="trial-row__value">−{{ formatGroupedAmount(ticketDiscounts.promo) }}<text class="nx-sr-only">&nbsp;USDT</text></text></view>
               <view v-if="earlySaving" class="trial-row"><text class="trial-row__label">{{ detail.earlyRow }}</text><text class="trial-row__value">−{{ formatGroupedAmount(ticketDiscounts.early) }}<text class="nx-sr-only">&nbsp;USDT</text></text></view>
               <view v-if="ticketDiscounts.offset > 0" class="trial-row"><view class="trial-row__label">{{ detail.offsetRow }}<NxTag class="trial-limit-tag" tone="warning">{{ detail.limitedTag }}</NxTag></view><text class="trial-row__value">{{ visibility.mask(`−${formatGroupedAmount(ticketDiscounts.offset)}`) }}<text class="nx-sr-only">&nbsp;USDT</text></text></view>
@@ -113,8 +113,8 @@
               <view class="trial-sum__row">
                 <text class="trial-row__label">{{ detail.finalPrice }}</text>
                 <view class="trial-sum__price">
-                  <text class="trial-sum__strike">{{ formatGroupedAmount(purchaseQuote.priceUSD) }}<text class="nx-sr-only">&nbsp;USDT</text></text>
-                  <text class="trial-sum__amount" data-testid="trial-amount-due">{{ dueParts[0] }}<text class="trial-dim">.{{ dueParts[1] }}</text><text class="nx-sr-only">&nbsp;USDT</text></text>
+                  <text class="trial-sum__strike">{{ visibility.mask(formatGroupedAmount(purchaseQuote.priceUSD)) }}<text class="nx-sr-only">&nbsp;USDT</text></text>
+                  <text class="trial-sum__amount" data-testid="trial-amount-due">{{ dueParts[0] }}<text class="trial-dim">{{ dueParts[1] ? `.${dueParts[1]}` : '' }}</text><text class="nx-sr-only">&nbsp;USDT</text></text>
                 </view>
               </view>
             </view>
@@ -546,8 +546,10 @@ const totalParts = computed<[string, string]>(() => (visibility.hidden ? [visibi
 // A positive due under one cent reads "<0.01 USDT", never 0.00 or a rounded 0.01 (trial PRD ⑧, as checkout writes it);
 // exactly 0 keeps its own figure.
 const dueBelowCent = computed(() => { const due = purchaseQuote.value?.amountUSD ?? 0; return due > 0 && due < 0.01; });
-const dueParts = computed<[string, string]>(() => (dueBelowCent.value ? ["<0", "01"] : amountParts(purchaseQuote.value?.amountUSD ?? 0)));
-const dueText = computed(() => (dueBelowCent.value ? "<0.01\u00A0USDT" : usdt(purchaseQuote.value?.amountUSD ?? 0)));
+const dueParts = computed<[string, string]>(() => visibility.hidden ? [visibility.mask(0), ""]
+  : dueBelowCent.value ? ["<0", "01"] : amountParts(purchaseQuote.value?.amountUSD ?? 0));
+const dueText = computed(() => visibility.hidden ? `${visibility.mask(0)}\u00A0USDT`
+  : dueBelowCent.value ? "<0.01\u00A0USDT" : usdt(purchaseQuote.value?.amountUSD ?? 0));
 // The discount this order really gets, at the two decimals its row shows.
 const earlySaving = computed(() => !!earlyQuote.value && ticketDiscounts.value.early > 0);
 const ticketDeviceName = computed(() => {
