@@ -3,6 +3,7 @@ import { uiLocale, type UiLocale } from '@/i18n';
 // Purchase payment copy. Never name a payment provider or its domain in the App.
 
 const zh = {
+  walletPaymentUnavailable: '暂时无法使用钱包余额支付',
   cashierSaveQr: '保存二维码',
   cashierImageSaved: '已保存到相册',
   cashierImageSaveFailed: '二维码保存失败，请截屏保存',
@@ -80,6 +81,7 @@ const zh = {
   dustNote: '有一笔 {amt}\u00A0USDT 的转账低于最低充值额，暂未入账。',
 };
 const en: typeof zh = {
+  walletPaymentUnavailable: 'Wallet payments are temporarily unavailable',
   cashierSaveQr: 'Save QR code',
   cashierImageSaved: 'Saved to your photos',
   cashierImageSaveFailed: 'Couldn’t save the QR code. Take a screenshot instead.',
@@ -156,6 +158,7 @@ const en: typeof zh = {
   dustNote: 'A {amt}\u00A0USDT transfer was below the minimum deposit and isn’t credited yet.',
 };
 const vi: typeof zh = {
+  walletPaymentUnavailable: 'Tạm thời không thể thanh toán bằng số dư ví',
   cashierSaveQr: 'Lưu mã QR',
   cashierImageSaved: 'Đã lưu vào thư viện ảnh',
   cashierImageSaveFailed: 'Không lưu được mã QR. Hãy chụp màn hình để lưu.',
@@ -232,6 +235,7 @@ const vi: typeof zh = {
   dustNote: 'Một lần chuyển {amt}\u00A0USDT thấp hơn mức nạp tối thiểu, tạm chưa được ghi nhận.',
 };
 const id: typeof zh = {
+  walletPaymentUnavailable: en.walletPaymentUnavailable,
   cashierSaveQr: 'Simpan QR',
   cashierImageSaved: 'Tersimpan di galeri',
   cashierImageSaveFailed: 'Kode QR gagal disimpan. Ambil tangkapan layar saja.',
@@ -308,6 +312,7 @@ const id: typeof zh = {
   dustNote: 'Transfer {amt}\u00A0USDT di bawah minimum deposit dan belum dikreditkan.',
 };
 const ms: typeof zh = {
+  walletPaymentUnavailable: en.walletPaymentUnavailable,
   cashierSaveQr: 'Simpan QR',
   cashierImageSaved: 'Disimpan ke galeri',
   cashierImageSaveFailed: 'Kod QR gagal disimpan. Ambil tangkapan skrin sahaja.',
@@ -384,6 +389,7 @@ const ms: typeof zh = {
   dustNote: 'Pindahan {amt}\u00A0USDT di bawah deposit minimum dan belum dikreditkan.',
 };
 const fil: typeof zh = {
+  walletPaymentUnavailable: en.walletPaymentUnavailable,
   cashierSaveQr: 'I-save QR',
   cashierImageSaved: 'Na-save sa gallery',
   cashierImageSaveFailed: 'Hindi na-save ang QR code. Mag-screenshot na lang.',
@@ -460,6 +466,7 @@ const fil: typeof zh = {
   dustNote: 'Ang transfer na {amt}\u00A0USDT ay mas mababa sa minimum deposit at hindi pa nakredito.',
 };
 const ru: typeof zh = {
+  walletPaymentUnavailable: en.walletPaymentUnavailable,
   cashierSaveQr: 'Сохранить QR',
   cashierImageSaved: 'Сохранено в галерею',
   cashierImageSaveFailed: 'Не удалось сохранить QR-код. Сделайте снимок экрана.',
@@ -536,6 +543,7 @@ const ru: typeof zh = {
   dustNote: 'Перевод на {amt}\u00A0USDT меньше минимального пополнения и пока не зачислен.',
 };
 const kk: typeof zh = {
+  walletPaymentUnavailable: en.walletPaymentUnavailable,
   cashierSaveQr: 'QR кодты сақтау',
   cashierImageSaved: 'Галереяға сақталды',
   cashierImageSaveFailed: 'QR код сақталмады. Скриншот жасаңыз.',
@@ -612,6 +620,7 @@ const kk: typeof zh = {
   dustNote: '{amt}\u00A0USDT аударымы ең аз толтыру сомасынан төмен, әзірге есептелмеді.',
 };
 const uz: typeof zh = {
+  walletPaymentUnavailable: en.walletPaymentUnavailable,
   cashierSaveQr: 'QR kodni saqlash',
   cashierImageSaved: 'Galereyaga saqlandi',
   cashierImageSaveFailed: 'QR kod saqlanmadi. Skrinshot oling.',
