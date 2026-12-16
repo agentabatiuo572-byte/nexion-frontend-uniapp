@@ -331,20 +331,16 @@ export const useVoucher = defineStore("voucher", () => {
   }
 
   function claimRemote(id: string, surface: VoucherSurface): Promise<ClaimOutcome> {
-    return submitRemoteClaim(id, surface, false);
-  }
-
-  function claimFromSheet(id: string, surface: VoucherSurface): Promise<ClaimOutcome> {
-    return submitRemoteClaim(id, surface, true);
+    return submitRemoteClaim(id, surface);
   }
 
   function retryClaimFromSheet(id: string): Promise<ClaimOutcome> {
     const pending = pendingClaims.value.get(id);
     if (pending?.status !== "unconfirmed") return Promise.resolve("skipped");
-    return submitRemoteClaim(id, pending.surface, true, pending);
+    return submitRemoteClaim(id, pending.surface, pending);
   }
 
-  async function submitRemoteClaim(id: string, surface: VoucherSurface, trackUnknown: boolean, original?: PendingClaim): Promise<ClaimOutcome> {
+  async function submitRemoteClaim(id: string, surface: VoucherSurface, original?: PendingClaim): Promise<ClaimOutcome> {
     lastClaimRefusal = "";
     if (!original && pendingClaims.value.has(id)) return "pending";
     if (!remoteApiEnabled || remoteDenial.value || claimingVoucherId.value !== null) return "skipped";
@@ -396,7 +392,7 @@ export const useVoucher = defineStore("voucher", () => {
         }
         return "rejected";
       }
-      if (trackUnknown && isAmbiguousEnvelopeOutcome(cause)) {
+      if (isAmbiguousEnvelopeOutcome(cause)) {
         // A catalogue request started before the submission finished cannot check this attempt.
         remoteGeneration += 1;
         pendingClaims.value.set(id, { surface, key, status: "checking" });
@@ -635,7 +631,7 @@ export const useVoucher = defineStore("voucher", () => {
     isUsed,
     claim,
     claimRemote,
-    claimFromSheet,
+    claimFromSheet: claimRemote,
     retryClaimFromSheet,
     lastClaimRefusal: () => lastClaimRefusal,
     claimState,
