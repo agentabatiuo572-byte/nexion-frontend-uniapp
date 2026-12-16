@@ -1975,7 +1975,11 @@ async function resumeUnpaidTradein() {
   await resumePendingRemoteTradein(captureCheckoutRoute(), { resumeUnpaidKey: original.commandKey, recoverDenied: true });
 }
 const tradeinInputChanged = ref(false);
-const tradeinLayerDenial = shallowRef<(PurchasePaymentReadDenial & { eligibilityRefused?: boolean }) | null>(null);
+type TradeinLayerRecovery = PurchasePaymentReadDenial & {
+  eligibility?: 'refused' | 'unavailable';
+  resumeOriginal?: (current: () => boolean, recoverDenied: boolean) => Promise<boolean>;
+};
+const tradeinLayerDenial = shallowRef<TradeinLayerRecovery | null>(null);
 const tradeinReviewRefusal = shallowRef<{ key: string; reason: string } | null>(null);
 const tradeinQuotePath = "/api/app/trade-in/quote";
 function tradeinReviewRefusalReason(cause: unknown) {
@@ -1991,7 +1995,7 @@ const tradeinReadDenial = computed(() => {
 // device again when the old one cannot be traded in, else back to the store. The original key was never accepted, so nothing
 // was charged.
 const tradeinRefusalView = computed(() => {
-  const reason = !unpaidTradein.value && (tradeinLayerDenial.value?.eligibilityRefused
+  const reason = !unpaidTradein.value && (tradeinLayerDenial.value?.eligibility === 'refused'
     ? 'TRADEIN_ELIGIBILITY_NOT_MET' : tradeinReviewRefusal.value?.reason);
   if (!reason) return null;
   if (reason === "TRADEIN_SOURCE_NOT_ACTIVE_OR_NOT_OWNED")
@@ -2001,6 +2005,7 @@ const tradeinRefusalView = computed(() => {
 });
 const tradeinRecoveryText = computed(() => tradeinInputChanged.value ? purchaseRecoveryCopy(locale.code).changed
   : tradeinReadDenial.value ? geoPolicyUserMessage(tradeinReadDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied
+  : tradeinLayerDenial.value?.eligibility === 'unavailable' ? t.value.store.purchaseEligibilityError
   : t.value.tradein.recoveryChecking);
 watch([() => app.accountBindingEpoch, productId, () => apiRuntimeConfig.environment, () => apiRuntimeConfig.baseUrl], () => {
   tradeinQuoteAccess.value = tradeinCommandAccess.value = null;
@@ -2554,6 +2559,7 @@ const tradeinConflictView = computed(() => {
 const tradeinCheckingView = computed(() => {
   const original = originalTradein.value;
   if (!original || !remoteTradeinRecoveryError.value || unpaidTradein.value || tradeinRefusalView.value
+      || tradeinLayerDenial.value?.eligibility === 'unavailable'
       || tradeinConflictView.value || original.tradeinInputChanged || tradeinInputChanged.value || tradeinReadDenial.value) return null;
   return { title: t.value.tradein.recoveryPending, line: tradeinOrderLine(original.tradeinQuote),
     note: t.value.tradein.recoveryCheckingNote };
@@ -4189,6 +4195,13 @@ function rejectRemoteTradein(accountKey: string, recovery: CheckoutTradeinRecove
   throw new Error('PAYMENT_CANCELLED');
 }
 
+function applyExternalTradeinRejection(recovery: CheckoutTradeinRecovery, reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>>) {
+  const insufficient = reason === 'rejectTradeinInsufficient';
+  resetRejectedTradein(recovery, !insufficient);
+  if (insufficient) return restoreInsufficientTradein(recovery.tradeinQuote);
+  checkoutCapacityTradeinRejection.value = reason;
+}
+
 function isUnsubmittedTradeinQuote(stored: CheckoutTradeinRecovery, denial: PurchasePaymentReadDenial, accountKey: string, key: string) {
   return denial.accountKey === accountKey && stored.tradeinCommandSubmitted === false && !stored.orderNo && !stored.tradeinResult
     && !denial.orderNo && !denial.intentNo && !hasTradeinPurchaseIntent(accountKey, key);
@@ -4406,11 +4419,7 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
                 remoteTradeinRecoveryError.value = true;
               },
               onReplacementRefused: reason => {
-                if (!scopeIsCurrent()) return;
-                const insufficient = reason === 'rejectTradeinInsufficient';
-                resetRejectedTradein(recovery, !insufficient);
-                if (insufficient) return restoreInsufficientTradein(recovery.tradeinQuote);
-                checkoutCapacityTradeinRejection.value = reason;
+                if (scopeIsCurrent()) applyExternalTradeinRejection(recovery, reason);
               },
               parseReceipt:parseCanonicalTradeinResult});
           if (!scopeIsCurrent()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
@@ -4428,7 +4437,7 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
               const stored = readCheckoutTradein(accountKey, recovery.productNo);
               if (stored?.commandKey === recovery.commandKey && isUnsubmittedTradeinQuote(stored, denial, accountKey, key)) {
                 // Keep the recoverable denial, not a final review refusal that would block recoverQuote.
-                tradeinLayerDenial.value = { ...denial, eligibilityRefused: true };
+                tradeinLayerDenial.value = { ...denial, eligibility: 'refused' };
                 throw new Error('TRADEIN_QUOTE_INELIGIBLE');
               }
             }
@@ -4513,6 +4522,18 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
       });
 }
 
+async function resumeTradeinOriginal(original: TradeinLayerRecovery, current: () => boolean, recoverDenied: boolean) {
+  // A failed snapshot retries only this intent, never the quote or a new payment.
+  tradeinLayerDenial.value = { ...original, cause: undefined };
+  try {
+    if (await original.resumeOriginal?.(current, recoverDenied) && current()) tradeinLayerDenial.value = null;
+  } catch (cause) {
+    if (!isReadAuthorizationDenial(cause)) throw cause;
+    if (current()) tradeinLayerDenial.value = { ...original, cause };
+  }
+  return true;
+}
+
 async function resumePendingRemoteTradein(scope: CheckoutRouteScope,
   { navigate = false, readOnly = false, recoverDenied = false, confirmedTradein, resumeUnpaidKey }: {
     navigate?: boolean; readOnly?: boolean; recoverDenied?: boolean; confirmedTradein?: CanonicalTradeinQuote | null; resumeUnpaidKey?: string;
@@ -4548,23 +4569,43 @@ async function resumePendingRemoteTradein(scope: CheckoutRouteScope,
   if (remoteTradeinRecoveryBusy.value || tradeinReadDenial.value && !recoverDenied) return true;
   remoteTradeinRecoveryBusy.value = true;
   try {
-    if (recoverDenied && tradeinLayerDenial.value) {
-      const denial = tradeinLayerDenial.value;
+    const denial = tradeinLayerDenial.value;
+    if (denial && (recoverDenied || denial.eligibility === 'unavailable' || denial.resumeOriginal)) {
+      readOnly = true;
+      const commandKey = recovery.commandKey;
+      const ownsCheckout = () => current() && denial.commandKey === key
+        && readCheckoutTradein(scope.accountKey, scope.productNo)?.commandKey === commandKey;
+      if (denial.resumeOriginal) return await resumeTradeinOriginal(denial, ownsCheckout, recoverDenied);
       const recovered = denial.recoverQuote ? await denial.recoverQuote()
         : denial.intentNo ? await recoverOriginalPurchaseRead("TRADE_IN", denial.intentNo, current) : false;
       if (!recovered || !current()) return true;
-      tradeinLayerDenial.value = null;
-      if (recovered === 'tradein-source-conflict') {
-        // A quote refusal never resolves a submitted payment. Only retire the original unsent choice.
+      if (denial.recoverQuote) {
         const stored = readCheckoutTradein(scope.accountKey, scope.productNo);
         if (denial.commandKey !== key || stored?.commandKey !== recovery.commandKey) return true;
-        if (isUnsubmittedTradeinQuote(stored, denial, scope.accountKey, key)) {
-          finishCheckoutTradein(scope.accountKey, stored);
-          await requoteRejectedTradein(stored, scope, current, recoverDenied, "TRADEIN_SOURCE_VERSION_CONFLICT");
-        }
         recovery = stored;
-        readOnly = true;
+        if (recovered !== true && recovered.kind === 'original') {
+          return await resumeTradeinOriginal({ accountKey: scope.accountKey, kind: 'TRADE_IN', commandKey: key,
+            intentNo: recovered.intentNo, cause: undefined, resumeOriginal: recovered.resume }, ownsCheckout, recoverDenied);
+        }
+        if (recovered !== true && isUnsubmittedTradeinQuote(stored, denial, scope.accountKey, key)) {
+          if (recovered.kind === 'denied') {
+            tradeinLayerDenial.value = { ...denial, cause: recovered.cause,
+              eligibility: isApiRefusal(recovered.cause, 403, 'TRADEIN_ELIGIBILITY_NOT_MET') ? 'refused' : undefined };
+            return true;
+          }
+          if (recovered.kind === 'unavailable') {
+            tradeinLayerDenial.value = { ...denial, cause: undefined, eligibility: 'unavailable' };
+            return true;
+          }
+          tradeinLayerDenial.value = null;
+          finishCheckoutTradein(scope.accountKey, stored);
+          if (recovered.kind === 'requote') return await requoteRejectedTradein(stored, scope, current, recoverDenied, recovered.message);
+          applyExternalTradeinRejection(stored, recovered.reason);
+          toast.warn(...tradeinRejectionToast(recovered.reason, locale.code));
+          throw new Error('PAYMENT_CANCELLED');
+        }
       }
+      tradeinLayerDenial.value = null;
     }
     const tracking = readOnly || recovery.tradeinResult || !statusKnown ? null : prepareTradeinPaymentRecovery(scope.accountKey, key, recovery.tradeinCommandSubmitted === false);
     if (tracking) {

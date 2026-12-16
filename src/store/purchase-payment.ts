@@ -39,11 +39,17 @@ export const PAYMENT_BAR_HEIGHT_KEY: InjectionKey<Ref<number>> = Symbol('nx-paym
 export const TRIAL_PAYMENT_CARD_KEY: InjectionKey<() => string | null> = Symbol('nx-trial-payment-card');
 /** `orderNo`, `deadlineAt` and `image` only feed the payment screens; `reorder` runs after a timed-out order. */
 type AccessPhase = 'open' | 'intent' | 'method' | 'quote' | 'topup' | 'submit';
+type TradeinQuoteRecovery =
+  | { kind: 'denied'; cause: ApiError }
+  | { kind: 'unavailable' }
+  | { kind: 'requote'; message: string }
+  | { kind: 'rejected'; reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>> }
+  | { kind: 'original'; intentNo: string; resume: (current: () => boolean, recoverDenied: boolean) => Promise<boolean> };
 export type PurchasePaymentReadDenial = {
   cause: unknown; source?: string; accountKey: string; kind: PurchaseKind;
   orderNo?: string; claimNo?: string; intentNo?: string; commandKey?: string;
   network?: string;
-  recoverQuote?: () => Promise<boolean | 'tradein-source-conflict'>;
+  recoverQuote?: () => Promise<boolean | TradeinQuoteRecovery>;
 };
 export interface PurchasePaymentAccess {
   canAccess?: (phase: AccessPhase, method: PurchaseMethod) => PaymentAccess;
@@ -1437,6 +1443,14 @@ function proceed() {
 function continueAfterTimeWarning() {
   if (state.notice === 'timeShort' && !confirmationBlocked()) state.notice = 'reminder';
 }
+function originalFromConflict(recovery: NonNullable<typeof state.originalRecovery>, intent: PurchasePaymentIntent, legacyTrialExpiry?: boolean): PendingExternal {
+  const [, payload, claimNo] = JSON.parse(recovery.fingerprint) as [PurchaseKind, Record<string, unknown>, string?];
+  if (intent.kind === 'TRIAL_CONVERT') payload.expectedAmountUsdt = intent.subtotalUsdt;
+  else if (intent.businessAmountUsdt) payload.expectedPayableUsdt = intent.businessAmountUsdt;
+  return { ...recovery, fingerprint: JSON.stringify(claimNo ? [recovery.kind, payload, claimNo] : [recovery.kind, payload]), claimNo,
+    legacyTrialExpiry, commandKey: intent.commandKey, paymentQuoteId: intent.paymentQuoteId, lookupOnly: true,
+    startedAt: intent.createdAt ? Date.parse(intent.createdAt) : undefined };
+}
 async function query(refreshTrialIntent = false) {
   const pending = state.pending;
   const recovery = state.originalRecovery;
@@ -1512,13 +1526,7 @@ async function query(refreshTrialIntent = false) {
       if (pending && pending.commandKey !== intent?.commandKey) releaseUncreatedPayment(pending, accountKey);
       state.retrying = false;
       if (intent) {
-        const [, payload, claimNo] = JSON.parse(recovery.fingerprint) as [PurchaseKind, Record<string, unknown>, string?];
-        if (intent.kind === 'TRIAL_CONVERT') payload.expectedAmountUsdt = intent.subtotalUsdt;
-        else if (intent.businessAmountUsdt) payload.expectedPayableUsdt = intent.businessAmountUsdt;
-        const original = { ...recovery, fingerprint: JSON.stringify(claimNo ? [recovery.kind, payload, claimNo] : [recovery.kind, payload]), claimNo,
-          legacyTrialExpiry: context?.legacyTrialExpiry,
-          commandKey: intent.commandKey, paymentQuoteId: intent.paymentQuoteId, lookupOnly: true,
-          startedAt: intent.createdAt ? Date.parse(intent.createdAt) : undefined };
+        const original = originalFromConflict(recovery, intent, context?.legacyTrialExpiry);
         if (context) {
           const caller = activeChoice;
           resumeAccess = context;
@@ -2047,6 +2055,32 @@ function activeDenial() {
     if (wallet.status === 'denied') return wallet;
   }
 }
+async function retryDeniedQuote(expected: PurchasePaymentContext, method: ExternalPaymentMethod, current: () => boolean): Promise<true | TradeinQuoteRecovery> {
+  try {
+    await readExternalQuote(expected, method);
+    return true;
+  } catch (error) {
+    if (expected.kind !== 'TRADE_IN') throw error;
+    const { purchaseIntentNo: intentNo, message } = asApiError(error);
+    if (intentNo) {
+      const original = { kind: expected.kind, intentNo, fingerprint: fingerprint(expected), summary: expected.summary };
+      return { kind: 'original', intentNo, resume: async (ownsCheckout, recoverDenied) => {
+        const applies = () => current() && ownsCheckout() && !state.open;
+        const intent = await readNumberedIntent('TRADE_IN', intentNo, true, applies, recoverDenied);
+        if (!applies() || !intent || !isVisiblePayment(intent)) return false;
+        const pending = originalFromConflict(original, intent);
+        if (!resumeAllowed(pending)) return false;
+        await resume(pending, undefined, intent);
+        return true;
+      } };
+    }
+    if (isApiRefusal(error, 409, 'TRADEIN_SOURCE_VERSION_CONFLICT', 'TRADEIN_QUOTE_CHANGED'))
+      return { kind: 'requote', message };
+    const reason = tradeinPaymentRejection(error, 'external');
+    if (reason) return { kind: 'rejected', reason };
+    throw error;
+  }
+}
 function enforceDenial(cause = activeDenial()?.cause, deniedPath?: string) {
   if (!state.open || !cause || state.accountKey !== account() || accountBindingEpoch !== useApp().accountBindingEpoch) return;
   const { orderNo, accountKey, kind, pending, intent, orderTopupIntent, originalRecovery, productNo } = state;
@@ -2063,15 +2097,16 @@ function enforceDenial(cause = activeDenial()?.cause, deniedPath?: string) {
     const current = () => accountKey === account() && useApp().accountBindingEpoch === binding
       && (expected.scopeCurrent?.() ?? true);
     try {
-      // A precise version refusal answers the permission check. Let readOriginal clear the old denial.
-      const result = await readOriginal(QUOTES, scope, () => readExternalQuote(expected, method).catch(error => {
-        if (expected.kind === 'TRADE_IN' && isApiRefusal(error, 409, 'TRADEIN_SOURCE_VERSION_CONFLICT')
-            && !asApiError(error).purchaseIntentNo) return 'tradein-source-conflict' as const;
-        throw error;
-      }), current, true, 'POST');
-      if (!current() || deniedSource(scope)) return false;
-      return result === 'tradein-source-conflict' ? result : true;
-    } catch { return false; }
+      if (Date.now() < cooldown(QUOTES)) return false;
+      // Only an answered permission check clears the previous denial in readOriginal.
+      const result = await readOriginal(QUOTES, scope, () => retryDeniedQuote(expected, method, current), current, true, 'POST');
+      return current() && !deniedSource(scope) ? result : false;
+    } catch (error) {
+      if (!current() || expected.kind !== 'TRADE_IN') return false;
+      const cause = asApiError(error);
+      return isReadAuthorizationDenial(cause) && paymentRefusalNotice(cause, expected.kind) !== 'rejectEligibilityUnavailable'
+        ? { kind: 'denied', cause } : { kind: 'unavailable' };
+    }
   } : undefined;
   const denial: PurchasePaymentReadDenial = {
     cause, source, accountKey, kind, orderNo: orderNo || undefined, claimNo: claimNo ?? undefined, intentNo,
