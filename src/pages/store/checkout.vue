@@ -5297,8 +5297,7 @@ useAutoRecovery({
   retryNotBefore: createCommandRetryNotBefore,
   repeatMs: 30_000,
 });
-// The read-only quote recovery the page runs by itself (useAutoRecovery below), 重新加载 and a pull share one read in flight:
-// a pull reaches both this page's recovery and the auto recovery, and must still send one quote (03 §3.5.2).
+// The read-only quote recovery the page runs by itself (useAutoRecovery below, which also owns the pull); 重新加载 joins a read in flight.
 let tradeinEligibilityRead: Promise<boolean> | null = null;
 function reloadTradeinEligibility() {
   tradeinEligibilityRead ??= resumePendingRemoteTradein(captureCheckoutRoute(), { navigate: !verifiedCheckoutTradein.value, readOnly: true })
@@ -5316,7 +5315,7 @@ function registerCheckoutCommandPull() {
   releaseCheckoutCommandPull = registerPageRecovery({
     failed: () => !!(pendingCreateDenied.value || checkoutPaymentCommandDenial.value || verifiedCheckoutCapacity.value && orders.remoteListDenied
       || paidTradeinOrderReadDenied.value || cancelBlockedPaymentDenial.value
-      || trialRoute.value && trialSourceDenial.value || tradeinReadDenial.value || tradeinEligibilityUnavailable.value),
+      || trialRoute.value && trialSourceDenial.value || tradeinReadDenial.value),
     pending: () => checkoutPaymentCommandReading.value,
     retry: async () => {
       if (pendingCreateDenied.value) await readPendingCheckoutCreate(true);
@@ -5327,13 +5326,10 @@ function registerCheckoutCommandPull() {
         await recoverDeniedCheckoutOrder();
       }
       if (trialRoute.value && trialSourceDenial.value) await reloadTrialCheckout();
-      // One read per pull (03 §3.5.2): a denial read that comes back unavailable waits for the backoff, not a second read now.
       if (tradeinReadDenial.value) await recoverDeniedTradein();
-      else if (tradeinEligibilityUnavailable.value) await reloadTradeinEligibility();
       if (cancelBlockedPaymentDenial.value) await recoverBlockedPayment();
       return !pendingCreateDenied.value && !checkoutPaymentCommandDenial.value && !(verifiedCheckoutCapacity.value && orders.remoteListDenied)
-        && !paidTradeinOrderReadDenied.value && !cancelBlockedPaymentDenial.value && !(trialRoute.value && trialSourceDenial.value) && !tradeinReadDenial.value
-        && !tradeinEligibilityUnavailable.value;
+        && !paidTradeinOrderReadDenied.value && !cancelBlockedPaymentDenial.value && !(trialRoute.value && trialSourceDenial.value) && !tradeinReadDenial.value;
     },
     quiet: () => false,
   });
@@ -5371,6 +5367,8 @@ useAutoRecovery({
     && !(verifiedCheckoutTradein.value && orders.remoteListDenied)
     && !serverOrderRecovery.value && !purchasePayment.state.open && !checkoutLeaving.value,
   retry: reloadTradeinEligibility,
+  // Ordinarily a quiet repeat; when the page holds only 暂时无法验证购买资格, a pull that still fails says so once (03 §3.5.2).
+  quiet: () => !tradeinEligibilityUnavailable.value,
   retryNotBefore: () => {
     const quote = tradeinQuoteAccess.value;
     const command = tradeinCommandAccess.value;
