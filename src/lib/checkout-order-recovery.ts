@@ -6,8 +6,12 @@ const KEY = "nexgrid-checkout-server-order-recovery-v1";
 const COMMANDS_KEY = "nexgrid-remote-checkout-commands-v1";
 type Pointer = { productNo: string; orderNo: string; intent: string; commandKey: string;
   tradeinQuote?: CanonicalTradeinQuote; tradeinResult?: CanonicalTradeinResult; tradeinCommandSubmitted?: boolean; tradeinInputChanged?: boolean;
-  tradeinOriginal?: { intentNo: string; commandKey?: string } };
+  tradeinOriginal?: { intentNo: string; commandKey?: string; payableUsdt?: number } };
 export type CheckoutTradeinRecovery = Pointer & { tradeinQuote: CanonicalTradeinQuote };
+/** The local quote is not evidence of the amount on a payment created elsewhere. */
+export function checkoutTradeinDue(original: CheckoutTradeinRecovery): number | null {
+  return original.tradeinOriginal ? original.tradeinOriginal.payableUsdt ?? null : original.tradeinQuote.payableUsdt;
+}
 export function hasKnownCheckoutTradeinStatus(quote: CanonicalTradeinQuote): boolean {
   return quote.targetDeviceStatus === "ACTIVE" || quote.targetDeviceStatus === "INACTIVE";
 }
@@ -35,7 +39,8 @@ export function rememberCheckoutOrder(accountKey: string, pointer: Pointer): voi
   if (!saved || saved.orderNo !== pointer.orderNo || saved.commandKey !== pointer.commandKey
       || saved.tradeinCommandSubmitted !== pointer.tradeinCommandSubmitted || saved.tradeinInputChanged !== pointer.tradeinInputChanged
       || saved.tradeinOriginal?.intentNo !== pointer.tradeinOriginal?.intentNo
-      || saved.tradeinOriginal?.commandKey !== pointer.tradeinOriginal?.commandKey) {
+      || saved.tradeinOriginal?.commandKey !== pointer.tradeinOriginal?.commandKey
+      || saved.tradeinOriginal?.payableUsdt !== pointer.tradeinOriginal?.payableUsdt) {
     throw new Error("ACCOUNT_COMMAND_STORAGE_UNAVAILABLE");
   }
 }
@@ -70,7 +75,8 @@ export function readCheckoutTradein(accountKey: string, productNo: string): Chec
   const quote = pointer.tradeinQuote;
   const original = pointer.tradeinOriginal;
   if (original !== undefined && (!original || typeof original.intentNo !== 'string' || !original.intentNo.trim()
-      || original.commandKey !== undefined && (typeof original.commandKey !== 'string' || !original.commandKey.trim())))
+      || original.commandKey !== undefined && (typeof original.commandKey !== 'string' || !original.commandKey.trim())
+      || original.payableUsdt !== undefined && (!Number.isFinite(original.payableUsdt) || original.payableUsdt < 0)))
     throw new Error('CHECKOUT_RECOVERY_SCOPE_CHANGED');
   if (pointer.productNo !== productNo || quote.targetProductNo !== productNo
       || (pointer.tradeinCommandSubmitted !== undefined && typeof pointer.tradeinCommandSubmitted !== 'boolean')
