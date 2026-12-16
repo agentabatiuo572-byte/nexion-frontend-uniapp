@@ -635,7 +635,7 @@ const server=http.createServer(async(req,res)=>{
         return sendJson(res,{code:0,message:'OK',data});
       }
       if(walletFlow.handlesWallet(url.pathname)||checkoutFlow?.handles(url.pathname)
-        ||(req.method==='GET'&&url.pathname==='/api/orders'&&previewAccountId(state,req.headers)!==demoPurchasingAccountId(state))){
+        ||(!checkoutFlow&&/^\/api\/orders(?:\/|$)/.test(url.pathname)&&previewAccountId(state,req.headers)!==demoPurchasingAccountId(state))){
         let raw='';for await(const chunk of req)raw+=chunk;
         if(staleWrite())return refuseStale();
         const response=await walletFlow.handle(url,{method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>raw?JSON.parse(raw):{}});
