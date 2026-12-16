@@ -250,6 +250,7 @@
 </template>
 <script setup lang="ts">
 import { useDepositPolicyRecovery } from "@/lib/usdt-address-access";
+import { useAutoRecovery } from '@/composables/use-auto-recovery';
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue';
 import { openCheckoutCapacityProgressKey, ownsCheckoutCapacityPaymentKey, showsCheckoutCapacityResumeKey, type OwnsCheckoutCapacityPayment } from '@/components/checkout/checkout-keep-resume';
 import { onShow, onHide, useVisibleInterval } from '@/composables/use-tab-page-lifecycle';
@@ -509,6 +510,14 @@ const orderTopupNet = computed(() => s.step === 'network' && topupRouted.value);
 const walletQuotePrecision = computed(() => s.kind === 'TRADE_IN' ? 6 : 2);
 // A concluded payment has nothing left to offer behind its notice.
 const sheetOpen = computed(() => active.value && s.open && !s.pending && !s.concluded);
+useAutoRecovery({
+  active: () => sheetOpen.value && s.step === 'methods' && s.accountKey === app.accountKey,
+  failed: () => payment.sourceAccess('method', 'WALLET').status === 'ready'
+    && ['transient', 'limited'].includes(app.remoteWalletAccess.status),
+  retry: () => app.refreshRemoteFleet(undefined, { coalesce: true }),
+  retryNotBefore: app.fleetRetryNotBefore,
+  repeatMs: 30_000,
+});
 const pageOpen = computed(() => active.value && s.open && !!s.pending && !s.concluded);
 // Back on the methods from the bank or network step (E01: a refused bank quote took the bank row away, R6): the methods
 // remount, and focus left on the sheet itself goes to the radio holding the group's tab stop, the selected wallet row
