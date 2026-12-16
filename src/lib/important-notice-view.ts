@@ -45,12 +45,6 @@ interface Mote {
   use2: boolean;
 }
 
-function isReducedMotion(): boolean {
-  return typeof window !== "undefined"
-    && typeof window.matchMedia === "function"
-    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
-
 function parseCssRgb(raw: string): [number, number, number] | null {
   const s = raw.trim();
   const hex = /^#([0-9a-f]{6})$/i.exec(s);
@@ -157,7 +151,7 @@ class NoticeViewController {
   private size = 256;
   private scale = 0.98;
   private t = 0.45;
-  private startTs = 0;
+  private startTs = -1;
   private lastFrameTs = 0;
   private settled = false;
   private canvasKey = "";
@@ -166,6 +160,7 @@ class NoticeViewController {
   private decoding = false;
 
   // Layout / listeners
+  private motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   private resizeObserver: ResizeObserver | null = null;
   private advisorTimer: ReturnType<typeof setTimeout> | null = null;
   private layoutRaf: number | null = null;
@@ -185,6 +180,7 @@ class NoticeViewController {
       this.sinTab[i] = Math.sin(a);
     }
 
+    this.motion?.addEventListener("change", this.onMotionChange);
     document.addEventListener("visibilitychange", this.onVisibilityChange);
     window.addEventListener("pagehide", this.onPageHide);
     window.addEventListener("resize", this.onResize);
@@ -201,12 +197,16 @@ class NoticeViewController {
     return typeof document === "undefined" ? null : document.getElementById(this.hostId);
   }
 
+  private onMotionChange = () => {
+    if (this.motion?.matches && this.config.ready) this.freeze();
+  };
+
   private onVisibilityChange = () => {
-    if (document.hidden) this.freezeForBackground();
+    if (document.hidden) this.freeze();
   };
 
   private onPageHide = () => {
-    this.freezeForBackground();
+    this.freeze();
   };
 
   private onResize = () => {
@@ -219,7 +219,7 @@ class NoticeViewController {
     this.updateScrollRail();
   };
 
-  private freezeForBackground() {
+  private freeze() {
     if (this.destroyed) return;
     this.stopLoop();
     this.settled = true;
@@ -248,6 +248,7 @@ class NoticeViewController {
     // Reset session-scoped flags only when a new notice opens (never on foreground return)
     if (next.session !== this.session) {
       this.session = next.session;
+      this.startTs = -1;
       this.settled = false;
       this.t = this.isLight ? 0.9 : 0.45;
       this.canvasKey = "";
@@ -273,13 +274,8 @@ class NoticeViewController {
       this.stopLoop();
       this.releaseCanvases();
       this.clearOrbitSlots(host);
-    } else if (next.backgrounded || document.hidden) {
-      this.freezeForBackground();
-    } else if (isReducedMotion() || this.settled) {
-      this.stopLoop();
-      this.releaseCanvases();
-      if (this.settled) host.classList.add("ind-card--settled");
-      this.mountStaticSvgs();
+    } else if (next.backgrounded || document.hidden || this.motion?.matches || this.settled) {
+      this.freeze();
     } else if (next.ready) {
       this.ensureCanvasRunning(host);
     } else {
@@ -469,8 +465,8 @@ class NoticeViewController {
   private startLoop() {
     if (this.destroyed || this.isFunds || this.settled || !this.backCtx || !this.frontCtx) return;
     this.stopLoop();
-    this.startTs = performance.now();
-    this.lastFrameTs = this.startTs;
+    // Rebuilding the canvases for a new palette does not start a new playback.
+    if (this.startTs < 0) this.startTs = this.lastFrameTs = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
   }
 
@@ -501,7 +497,7 @@ class NoticeViewController {
 
   private loop = (now: number) => {
     if (this.destroyed || !this.config.active || this.config.backgrounded || document.hidden) {
-      this.freezeForBackground();
+      this.freeze();
       return;
     }
 
@@ -783,6 +779,7 @@ class NoticeViewController {
       clearTimeout(this.advisorTimer);
       this.advisorTimer = null;
     }
+    this.motion?.removeEventListener("change", this.onMotionChange);
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
     window.removeEventListener("pagehide", this.onPageHide);
     window.removeEventListener("resize", this.onResize);
