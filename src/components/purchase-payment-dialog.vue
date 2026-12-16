@@ -110,7 +110,7 @@
         <!-- 确认支付 grey on the methods step: its own reason above it (03 §3.1). -->
         <text v-if="confirmWhy" id="pp-confirm-why" class="pp-note" role="status">{{ confirmWhy }}</text>
         <text v-if="s.step === 'network' && networkStepWhy" id="pp-net-denied" class="pp-note" role="status">{{ networkStepWhy }}</text>
-        <text v-else-if="orderTopupNet" class="pp-note">{{ topupBlocked ? copy.walletUnread : s.kind === 'ORDER_PAY' ? copy.topupNetNote : copy.topupNetNotePurchase }}</text>
+        <text v-else-if="orderTopupNet" class="pp-note">{{ topupBlocked ? walletAccessWhy(topupAccess) : s.kind === 'ORDER_PAY' ? copy.topupNetNote : copy.topupNetNotePurchase }}</text>
         <template v-else-if="s.step !== 'methods'">
           <text v-if="s.step === 'bank' || !networkPolicyDenied" class="pp-note">{{ s.step === 'bank' ? copy.bankNote : s.method === 'CREGIS_USDT_TRC20' ? copy.gasTrc20 : s.method === 'CREGIS_USDT_ERC20' ? copy.gasErc20 : copy.gasBep20 }}</text>
           <view v-if="s.originalRecovery || s.quote || s.loading || s.retrying" class="pp-auto" role="status"><view class="pp-auto__dot" :class="{ 'is-retry': s.retrying && !s.originalRecovery }" aria-hidden="true" /><text>{{ quoteStatus }}</text></view>
@@ -297,7 +297,8 @@ import NxTag from '@/components/ui/nx-tag.vue';
 import NxCodeValue from '@/components/ui/nx-code-value.vue';
 import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
 import DeviceStatusBar from '@/components/device/device-status-bar.vue';
-import { usePurchasePayment, purchaseConclusion, refreshPendingPayments, unfinishedPurchasePayments, PAYMENT_BAR_HEIGHT_KEY, TRIAL_PAYMENT_CARD_KEY, type PurchaseNotice } from '@/store/purchase-payment';
+import type { PaymentAccess } from '@/lib/remote-read-failure';
+import { usePurchasePayment, purchaseWalletBalanceKnown, purchaseConclusion, refreshPendingPayments, unfinishedPurchasePayments, PAYMENT_BAR_HEIGHT_KEY, TRIAL_PAYMENT_CARD_KEY, type PurchaseNotice } from '@/store/purchase-payment';
 import { depositPolicy, depositNetworkState } from '@/lib/usdt-address-access';
 import { appDeviceOffline, foregroundReadAllowed } from '@/lib/foreground-read';
 import { useApp } from '@/store/app';
@@ -448,19 +449,21 @@ useVisibleInterval(placeBar, 2000, () => barShown.value);
 const statusBar = (() => { try { return uni.getSystemInfoSync().statusBarHeight || h5DevicePreviewStatusBarHeight(); } catch { return h5DevicePreviewStatusBarHeight(); } })();
 
 useDepositPolicyRecovery(() => active.value && s.open && !s.concluded && !s.walletOnly && !s.pending);
-const balanceKnown = computed(() => Number.isFinite(app.user.usdtBalance) && app.remoteFleetHasSnapshot);
+const balanceKnown = computed(purchaseWalletBalanceKnown);
 const walletAccess = computed(() => payment.operationAccess('method', 'WALLET'));
 const walletAllowed = computed(() => walletAccess.value.status === 'ready');
 // Refreshing the wallet blocks payment but keeps the last confirmed balance and shortfall.
-const walletWhy = computed(() => {
-  const access = walletAccess.value;
+function walletAccessWhy(access: PaymentAccess) {
   if (access.status === 'pending') return t.value.bankWithdrawal.loading;
   if (access.status === 'denied') return geoPolicyUserMessage(access.cause, t.value.geoPolicy) || copy.value.walletPaymentUnavailable;
   if (access.status === 'changed') return copy.value.changed;
-  if (!balanceKnown.value) return payment.available('HDPAY_BANK') || usdtAvailable.value ? copy.value.walletUnavailable : copy.value.walletUnread;
+  if (!balanceKnown.value) return s.step === 'methods' && (payment.available('HDPAY_BANK') || usdtAvailable.value)
+    ? copy.value.walletUnavailable : copy.value.walletUnread;
   return access.status === 'ready' ? '' : t.value.wallet.fundsUnavailableTitle;
-});
-const topupBlocked = computed(() => !payment.canOperate('topup'));
+}
+const walletWhy = computed(() => walletAccessWhy(walletAccess.value));
+const topupAccess = computed(() => payment.operationAccess('topup'));
+const topupBlocked = computed(() => topupAccess.value.status !== 'ready');
 const intentAllowed = computed(() => payment.canOperate('intent'));
 // 03 §3.5 单选行 (review F10): a row that cannot be chosen is never shown checked and is no Tab stop; the group's one Tab
 // stop is the checked row that can be chosen, else the first row that can.
@@ -517,6 +520,8 @@ const networkTabStop = computed(() => selectedNetwork.value ?? selectableNetwork
 // CHAN-UI: The disabled row uses the existing network note as its description. A separate visible row reason needs a design.
 const networkStepWhy = computed(() => {
   if (networkPolicyDenied.value) return networkPolicyText.value;
+  // A changed purchase source also deselects the network; it isn't a network-policy retry.
+  if (topupRouted.value && payment.sourceAccess('topup').status !== 'ready') return walletAccessWhy(topupAccess.value);
   if (s.originalRecovery || selectedNetwork.value) return '';
   const network = s.method === 'CREGIS_USDT_BSC' ? 'BEP20' : s.method === 'CREGIS_USDT_ERC20' ? 'ERC20' : null;
   return usdtAvailable.value && depositNetworkState(depositPolicy(), network) === 'UNAVAILABLE'
