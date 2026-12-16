@@ -52,6 +52,9 @@
       </view>
       <view v-else-if="remoteTradeinRecoveryError && !settledResultReplay" class="checkout-recovery-state nx-empty--page" role="status">
         <text>{{ tradeinRecoveryText }}</text>
+        <!-- An unsent quote whose eligibility could not be checked leaves nothing else on the page: its one 重新加载 re-reads only
+             that quote, never the payment (03 §3.4, §3.5.2). -->
+        <NxButton v-if="tradeinEligibilityUnavailable" variant="text" size="small" :label="t.ui.reload" :busy="remoteTradeinRecoveryBusy" @click="reloadTradeinEligibility" />
       </view>
       <CheckoutResult ref="storeResult" v-else-if="remoteApiEnabled && settledResultReplay && (!receiptWriteFailure || activeSession)" :order-no="orderId" :payment-confirmed="checkoutResultPaymentConfirmed" :state="checkoutResultState" :delivery="checkoutResultReadDenied ? undefined : completedOrder?.deviceDelivery" :inventory-fallback-device-id="!checkoutResultReadDenied && completedOrder?.status === 'inventory' ? completedOrder.deviceId : undefined" :product-name="checkoutResultReadDenied ? undefined : completedOrder?.productName ?? product?.name" :product-image="checkoutResultReadDenied ? undefined : completedOrder?.imageUrl ?? checkoutImage ?? undefined" :amount="checkoutResultAmount" :currency="checkoutResultCurrency" :amount-precision="checkoutResultReadDenied ? 'full' : undefined" :order-denied="checkoutResultReadDenied" :voucher-settled="checkoutResultReadDenied && verifiedCheckoutPayment?.receipt.paymentMethod === 'VOUCHER'" :error="checkoutResultDenialMessage" @devices="viewPurchasedDevices" @support="contactResultSupport" @order="goTrack" />
       <view v-else-if="catalogStatus === 'loading' && !trialOriginal && !trialReadDenialMessage" class="text-center" style="padding: var(--v5-space-5)">
@@ -2000,6 +2003,7 @@ const tradeinRefusalView = computed(() => {
   return { title: reason === "TRADEIN_DISABLED" ? t.value.tradein.errReplaceUnavailable : flowCopy.value.rejectConditionsUnmetTitle,
     note: flowCopy.value.noCharge, exitLabel: t.value.store.coBackToStore, exit: goStore };
 });
+const tradeinEligibilityUnavailable = computed(() => tradeinLayerDenial.value?.eligibility === 'unavailable');
 const tradeinRecoveryText = computed(() => tradeinInputChanged.value ? purchaseRecoveryCopy(locale.code).changed
   : tradeinReadDenial.value ? geoPolicyUserMessage(tradeinReadDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied
   : tradeinLayerDenial.value?.eligibility === 'unavailable' ? t.value.store.purchaseEligibilityError
@@ -5299,6 +5303,10 @@ useAutoRecovery({
   retryNotBefore: createCommandRetryNotBefore,
   repeatMs: 30_000,
 });
+// The same read-only quote recovery the page runs by itself (useAutoRecovery below), started by 重新加载 or a pull.
+function reloadTradeinEligibility() {
+  return resumePendingRemoteTradein(captureCheckoutRoute(), { navigate: !verifiedCheckoutTradein.value, readOnly: true });
+}
 let releaseCheckoutCommandPull = () => {};
 function recoverCheckoutCommands() {
   if (promotionRoute.value || !isTopCheckoutPage()) return;
@@ -5310,7 +5318,7 @@ function registerCheckoutCommandPull() {
   releaseCheckoutCommandPull = registerPageRecovery({
     failed: () => !!(pendingCreateDenied.value || checkoutPaymentCommandDenial.value || verifiedCheckoutCapacity.value && orders.remoteListDenied
       || paidTradeinOrderReadDenied.value || cancelBlockedPaymentDenial.value
-      || trialRoute.value && trialSourceDenial.value || tradeinReadDenial.value),
+      || trialRoute.value && trialSourceDenial.value || tradeinReadDenial.value || tradeinEligibilityUnavailable.value),
     pending: () => checkoutPaymentCommandReading.value,
     retry: async () => {
       if (pendingCreateDenied.value) await readPendingCheckoutCreate(true);
@@ -5322,9 +5330,11 @@ function registerCheckoutCommandPull() {
       }
       if (trialRoute.value && trialSourceDenial.value) await reloadTrialCheckout();
       if (tradeinReadDenial.value) await recoverDeniedTradein();
+      if (tradeinEligibilityUnavailable.value) await reloadTradeinEligibility();
       if (cancelBlockedPaymentDenial.value) await recoverBlockedPayment();
       return !pendingCreateDenied.value && !checkoutPaymentCommandDenial.value && !(verifiedCheckoutCapacity.value && orders.remoteListDenied)
-        && !paidTradeinOrderReadDenied.value && !cancelBlockedPaymentDenial.value && !(trialRoute.value && trialSourceDenial.value) && !tradeinReadDenial.value;
+        && !paidTradeinOrderReadDenied.value && !cancelBlockedPaymentDenial.value && !(trialRoute.value && trialSourceDenial.value) && !tradeinReadDenial.value
+        && !tradeinEligibilityUnavailable.value;
     },
     quiet: () => false,
   });
@@ -6500,7 +6510,7 @@ button.checkout-policy-link::after { border:0; }
 .checkout-summary-total { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:var(--v5-space-2); }
 .checkout-summary-total :deep(.checkout-amount) { font-size:var(--ui-type-section); }
 /* Whole-page pending result (03 §3.4, §3.5.2): one centred status, no query button; short-body role (10.1). */
-.checkout-recovery-state { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:var(--v5-space-6) var(--v5-space-5); text-align:center; }
+.checkout-recovery-state { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:var(--v5-space-3); padding:var(--v5-space-6) var(--v5-space-5); text-align:center; }
 .checkout-recovery-state text { max-width:320px; color:var(--v5-ink-2); font:var(--ui-type-body-weight) var(--ui-type-body)/var(--ui-type-body-lh) var(--font-v5); white-space:pre-line; text-wrap:balance; }
 .checkout-exit-error { display:grid; gap:var(--v5-space-5); color:var(--v5-ink-2); line-height:1.6; }
 /* Unknown last-order result is a whole-page state too: centred like the catalog failure (03 §3.4). */
