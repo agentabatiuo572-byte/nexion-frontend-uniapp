@@ -5323,8 +5323,9 @@ function registerCheckoutCommandPull() {
         await recoverDeniedCheckoutOrder();
       }
       if (trialRoute.value && trialSourceDenial.value) await reloadTrialCheckout();
+      // One read per pull (03 §3.5.2): a denial read that comes back unavailable waits for the backoff, not a second read now.
       if (tradeinReadDenial.value) await recoverDeniedTradein();
-      if (tradeinEligibilityUnavailable.value) await reloadTradeinEligibility();
+      else if (tradeinEligibilityUnavailable.value) await reloadTradeinEligibility();
       if (cancelBlockedPaymentDenial.value) await recoverBlockedPayment();
       return !pendingCreateDenied.value && !checkoutPaymentCommandDenial.value && !(verifiedCheckoutCapacity.value && orders.remoteListDenied)
         && !paidTradeinOrderReadDenied.value && !cancelBlockedPaymentDenial.value && !(trialRoute.value && trialSourceDenial.value) && !tradeinReadDenial.value
