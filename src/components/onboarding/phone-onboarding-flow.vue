@@ -347,7 +347,7 @@ const calibrationReadback = createPhoneWriteReadback();
 const deferReadback = createPhoneWriteReadback();
 const replacementSource = ref<Awaited<ReturnType<typeof readReplacementSourceDevice>>>(null);
 // A phone in the fleet is drawn with the phone artwork (use-device-product-image).
-const PHONE_ART = "/static/img/home-glass-20260928/phone.webp";
+const PHONE_ART = "/static/img/home-glass-20260928/phone-bare.webp";
 const activationBusy = ref(false);
 let activationCompleted = false;
 

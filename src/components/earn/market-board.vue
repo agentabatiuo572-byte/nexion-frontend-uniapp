@@ -74,7 +74,7 @@
           @keydown.enter.stop.prevent="d.productNo && goDetail(d.productNo)"
         >
           <text class="earn-ranking-row__no">#{{ d.rank }}</text>
-          <DeviceArt class="earn-ranking-row__art" :src="d.isPhone ? PHONE_ART : d.imageUrl" />
+          <DeviceArt class="earn-ranking-row__art" :class="{ 'earn-ranking-row__art--phone': d.isPhone }" :src="d.isPhone ? PHONE_ART : d.imageUrl" />
           <view class="earn-ranking-row__identity"><text class="earn-ranking-row__name">{{ d.name ?? t.market.yourPhone }}</text></view>
           <view class="earn-ranking-value">
             <text class="earn-ranking-value__amount">{{ rankAmountText(d) }}</text>
@@ -105,7 +105,7 @@ import DeviceArt from "@/components/device-art.vue";
 import { useLoopsInView } from "@/composables/use-loops-in-view";
 import { marketBoardRotation } from "./market-board-rotation";
 
-const PHONE_ART = "/static/img/home-glass-20260928/phone.webp";
+const PHONE_ART = "/static/img/home-glass-20260928/phone-bare.webp";
 
 interface WorkloadPrice {
   code: TaskCategory;
@@ -282,6 +282,9 @@ function goDetail(productNo: string) {
    its transparent margins overlap the row gaps, so the machine itself reads at about 34px. */
 .earn-ranking-row__art { position: relative; width: 48px; height: 40px; }
 .earn-ranking-row__art :deep(.device-art__image) { position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; transform: translate(-50%, -50%); pointer-events: none; }
+/* The phone art has no disc, so it gets the warehouse floor shadow under its base, level with the other devices' discs. */
+.earn-ranking-row__art--phone::before { content: ""; position: absolute; left: 20%; right: 20%; bottom: -2px; height: 6px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--v5-bg) 65%, transparent), transparent); }
+[data-theme="light"] .earn-ranking-row__art--phone::before { background: radial-gradient(closest-side, color-mix(in srgb, var(--v5-ink) 20%, transparent), transparent); }
 .earn-ranking-row__identity { display: flex; flex-direction: column; min-width: 0; }
 /* A long name (the phone row in kk, ru…) wraps in full instead of being cut (03 §3.6.1); the row grows with it. */
 .earn-ranking-row__name { min-width: 0; font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); color: var(--v5-ink); overflow-wrap: break-word; }
