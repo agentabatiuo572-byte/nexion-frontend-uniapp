@@ -694,7 +694,7 @@ const head = computed<Head>(() => {
   if (activationOutcome.value === "active") return { tone: "success", icon: "check", title: o.phoneActivationSyncTitle, body: o.phoneActivationSync };
   if (activationOutcome.value === "unconfirmed") return receiptNotFound.value
     ? { tone: "warning", icon: "alert", title: o.reactivateTitle, body: o.reactivateBody }
-    : { tone: "warning", icon: "clock", title: o.phoneActivationUnconfirmedTitle, body: o.phoneActivationUnconfirmed };
+    : { tone: "warning", icon: "clock", title: o.phoneActivationUnconfirmedTitle, body: o.phoneActivationUnconfirmed, link: "support" };
   if (activationOutcome.value === "preflight-unconfirmed") return { tone: "warning", icon: "alert", title: o.phoneActivationEligibilityUnavailableTitle, body: o.phoneActivationEligibilityUnavailable };
   const feedback = failureFeedback.value;
   if (feedback) {
