@@ -170,11 +170,21 @@ const failedResult = ref(false);
 // Use the approved per-method reading state here when its presentation is ready.
 const pageResult = computed(() => failedResult.value && !pending.value && !policy.value);
 watch([readFailed, recoveryKnown], ([failed, known]) => { if (known) failedResult.value = false; else if (failed) failedResult.value = true; });
-// A read that recovers on its own removes the result title; when focus sat on it, move it to the first method now shown
-// instead of letting it drop to the page (DS-A13). Runs before the update, while the title is still in the page.
+// A read that recovers (on its own or from 重新加载) removes the result; when focus sat in it (its title or button), move it to
+// the first method instead of letting it drop to the page (DS-A13). Checked before the update, while the result is still in the
+// page; the cards stay locked until both reads end, so the move waits for checking and skips it if focus went elsewhere meanwhile.
+let refocusMethods = false;
 watch(pageResult, (shown, wasShown) => {
-  if (shown || !wasShown || typeof document === "undefined" || document.activeElement?.id !== "withdraw-methods-result") return;
-  void nextTick(() => document.querySelector<HTMLElement>(".withdraw-methods :is(.method, .nx-list-row):not([aria-disabled='true']), #withdraw-methods-none")?.focus());
+  if (shown || !wasShown || typeof document === "undefined") return;
+  refocusMethods = !!document.getElementById("withdraw-methods-result")?.closest(".nx-empty")?.contains(document.activeElement);
+});
+watch([pageResult, checking], ([shown, busy]) => {
+  if (!refocusMethods || shown || busy) return;
+  refocusMethods = false;
+  void nextTick(() => {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    document.querySelector<HTMLElement>(".withdraw-methods :is(.method, .nx-list-row):not([aria-disabled='true']), #withdraw-methods-none")?.focus();
+  });
 });
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval> | undefined;
