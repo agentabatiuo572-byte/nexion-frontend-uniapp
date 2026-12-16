@@ -16,12 +16,12 @@ const terminal = new Set(["activated", "inventory", "cancelled", "expired", "ref
 const released = new Set(["cancelled", "expired", "refunded", "chargeback"]);
 
 /** A current local pointer can select the original B60 query, never prove the order exists. */
-export function readCheckoutOrderPointer(accountKey: string, productNo: string): Pick<Pointer, "orderNo" | "commandKey"> | null {
+export function readCheckoutOrderPointer(accountKey: string, productNo: string): Pointer | null {
   const pointer = readAccountRow<Row>(KEY, accountKey, true)?.orders?.[productNo];
   if (!pointer || pointer.productNo !== productNo || pointer.tradeinQuote
       || typeof pointer.orderNo !== "string" || !pointer.orderNo.trim()
       || typeof pointer.commandKey !== "string" || !pointer.commandKey.trim()) return null;
-  return { orderNo: pointer.orderNo, commandKey: pointer.commandKey };
+  return pointer;
 }
 
 export function rememberCheckoutOrder(accountKey: string, pointer: Pointer): void {
@@ -148,15 +148,24 @@ export async function recoverCheckoutOrder(accountKey: string, productNo: string
   } catch { /* The canonical order page offers a read-only retry during outages. */ }
   if (!deps.isCurrent()) return "handled";
   if (reachedLastPage && deps.isCurrentAccount() && retireCheckoutOrder(accountKey, productNo, pointer)) return "absent";
+  const status = found?.productNo === productNo && found.quantity === 1 ? found.canonicalStatus : null;
+  return routeRecoveredCheckoutOrder(accountKey, pointer, status, deps);
+}
+
+/** List recovery and create-command readback use the same terminal-order rules. */
+export async function routeRecoveredCheckoutOrder(accountKey: string, pointer: Pointer, status: string | null, deps: {
+  isCurrentAccount(): boolean; navigate(url: string): Promise<boolean>;
+}): Promise<OrderRecoveryResult> {
+  const { productNo } = pointer;
   // An unpaid or refunded original stays behind; a paid one is still shown once
   // below, so a buyer who left mid-payment does not buy a second device.
-  if (deps.isCurrentAccount() && found?.productNo === productNo && found.quantity === 1 && released.has(found.canonicalStatus)
+  if (deps.isCurrentAccount() && status && released.has(status)
       && retireCheckoutOrder(accountKey, productNo, pointer)) return "absent";
   const navigated = await deps.navigate(`/pages/store/order-detail?id=${encodeURIComponent(pointer.orderNo)}`);
   if (!navigated) return "navigation-failed";
   // Successful navigation may already have unloaded checkout. Retire only the
   // same account generation and receipt, never a newer recovery pointer.
-  if (deps.isCurrentAccount() && found?.productNo === productNo && found.quantity === 1 && terminal.has(found.canonicalStatus)) {
+  if (deps.isCurrentAccount() && status && terminal.has(status)) {
     retireCheckoutOrder(accountKey, productNo, pointer);
   }
   return "handled";
