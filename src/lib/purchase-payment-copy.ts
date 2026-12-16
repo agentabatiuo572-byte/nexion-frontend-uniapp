@@ -3,6 +3,7 @@ import { uiLocale, type UiLocale } from '@/i18n';
 // Purchase payment copy. Never name a payment provider or its domain in the App.
 
 const zh = {
+  walletPaymentUnavailable: '暂时无法使用钱包余额支付',
   checkingOriginalPayment: "正在确认原付款单…",
   originalPaymentNotFoundRetry: "原付款请求未送达。点「重新付款」按原请求重新发送。",
   originalPaymentUnavailableTitle: "查不到原付款记录",
@@ -76,6 +77,7 @@ const zh = {
   dustNote: '有一笔 {amt}\u00A0USDT 的转账低于最低充值额，暂未入账。',
 };
 const en: typeof zh = {
+  walletPaymentUnavailable: 'Wallet payments are temporarily unavailable',
   checkingOriginalPayment: "Confirming the original payment…",
   originalPaymentNotFoundRetry: "The original request did not arrive. Tap Pay again to resend it.",
   originalPaymentUnavailableTitle: "Original payment not found",
@@ -148,6 +150,7 @@ const en: typeof zh = {
   dustNote: 'A {amt}\u00A0USDT transfer was below the minimum deposit and isn’t credited yet.',
 };
 const vi: typeof zh = {
+  walletPaymentUnavailable: 'Tạm thời không thể thanh toán bằng số dư ví',
   checkingOriginalPayment: "Đang xác nhận khoản thanh toán ban đầu…",
   originalPaymentNotFoundRetry: "Yêu cầu ban đầu chưa đến được hệ thống. Nhấn “Thanh toán lại” để gửi lại.",
   originalPaymentUnavailableTitle: "Không tìm thấy khoản thanh toán ban đầu",
@@ -220,6 +223,7 @@ const vi: typeof zh = {
   dustNote: 'Một lần chuyển {amt}\u00A0USDT thấp hơn mức nạp tối thiểu, tạm chưa được ghi nhận.',
 };
 const id: typeof zh = {
+  walletPaymentUnavailable: en.walletPaymentUnavailable,
   checkingOriginalPayment: "Mengonfirmasi pembayaran awal…",
   originalPaymentNotFoundRetry: "Permintaan awal tidak terkirim. Ketuk “Bayar lagi” untuk mengirim ulang.",
   originalPaymentUnavailableTitle: "Pembayaran awal tidak ditemukan",
@@ -292,6 +296,7 @@ const id: typeof zh = {
   dustNote: 'Transfer {amt}\u00A0USDT di bawah minimum deposit dan belum dikreditkan.',
 };
 const ms: typeof zh = {
+  walletPaymentUnavailable: en.walletPaymentUnavailable,
   checkingOriginalPayment: "Mengesahkan pembayaran asal…",
   originalPaymentNotFoundRetry: "Permintaan asal tidak sampai. Ketik “Bayar semula” untuk menghantarnya semula.",
   originalPaymentUnavailableTitle: "Pembayaran asal tidak ditemui",
@@ -364,6 +369,7 @@ const ms: typeof zh = {
   dustNote: 'Pindahan {amt}\u00A0USDT di bawah deposit minimum dan belum dikreditkan.',
 };
 const fil: typeof zh = {
+  walletPaymentUnavailable: en.walletPaymentUnavailable,
   checkingOriginalPayment: "Kinukumpirma ang orihinal na bayad…",
   originalPaymentNotFoundRetry: "Hindi dumating ang orihinal na request. I-tap ang “Magbayad ulit” para ipadala ito ulit.",
   originalPaymentUnavailableTitle: "Hindi makita ang orihinal na bayad",
@@ -436,6 +442,7 @@ const fil: typeof zh = {
   dustNote: 'Ang transfer na {amt}\u00A0USDT ay mas mababa sa minimum deposit at hindi pa nakredito.',
 };
 const ru: typeof zh = {
+  walletPaymentUnavailable: en.walletPaymentUnavailable,
   checkingOriginalPayment: "Подтверждаем исходный платёж…",
   originalPaymentNotFoundRetry: "Исходный запрос не дошёл. Нажмите «Оплатить снова», чтобы отправить его повторно.",
   originalPaymentUnavailableTitle: "Исходный платёж не найден",
@@ -508,6 +515,7 @@ const ru: typeof zh = {
   dustNote: 'Перевод на {amt}\u00A0USDT меньше минимального пополнения и пока не зачислен.',
 };
 const kk: typeof zh = {
+  walletPaymentUnavailable: en.walletPaymentUnavailable,
   checkingOriginalPayment: "Бастапқы төлем расталуда…",
   originalPaymentNotFoundRetry: "Бастапқы сұраныс жетпеді. Қайта жіберу үшін «Қайта төлеу» түймесін басыңыз.",
   originalPaymentUnavailableTitle: "Бастапқы төлем табылмады",
@@ -580,6 +588,7 @@ const kk: typeof zh = {
   dustNote: '{amt}\u00A0USDT аударымы ең аз толтыру сомасынан төмен, әзірге есептелмеді.',
 };
 const uz: typeof zh = {
+  walletPaymentUnavailable: en.walletPaymentUnavailable,
   checkingOriginalPayment: "Asl toʻlov tasdiqlanmoqda…",
   originalPaymentNotFoundRetry: "Asl soʻrov yetib bormadi. Qayta yuborish uchun «Qayta toʻlash» tugmasini bosing.",
   originalPaymentUnavailableTitle: "Asl toʻlov topilmadi",

@@ -454,10 +454,10 @@ const walletAllowed = computed(() => walletAccess.value.status === 'ready');
 const walletWhy = computed(() => {
   const access = walletAccess.value;
   if (access.status === 'pending') return t.value.bankWithdrawal.loading;
-  if (access.status === 'denied') return geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
+  if (access.status === 'denied') return geoPolicyUserMessage(access.cause, t.value.geoPolicy) || copy.value.walletPaymentUnavailable;
   if (access.status === 'changed') return copy.value.changed;
   if (!balanceKnown.value) return payment.available('HDPAY_BANK') || usdtAvailable.value ? copy.value.walletUnavailable : copy.value.walletUnread;
-  return access.status === 'ready' ? '' : t.value.topupFlow.autoRetry;
+  return access.status === 'ready' ? '' : t.value.wallet.fundsUnavailableTitle;
 });
 const topupBlocked = computed(() => !payment.canOperate('topup'));
 const intentAllowed = computed(() => payment.canOperate('intent'));
