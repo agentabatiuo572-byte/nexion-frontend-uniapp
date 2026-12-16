@@ -1424,8 +1424,7 @@
     --ind-glyph-sfx-size: 16px;
 
     --ind-foil-pad: 11px 17px;
-    --ind-foil-label-size: 13.5px;
-    --ind-foil-note-size: 11.5px;
+    /* 奖励名 14 and 固定文字 12 have no 360 value in 03 §3.5: they keep the base sizes. */
 
     --ind-deck-pad: 15px 17px 16px;
     --ind-deck-pt-no-advisor: 17px;
@@ -1448,7 +1447,7 @@
     --ind-cta-px: 14px;
     --ind-cta-sp: 7px;
     --ind-cta-size: 14.5px;
-    --ind-cta-ico: 18px;
+    /* The button icon stays 20px at 360 (03 §3.5 主要按钮). */
 
     --ind-dismiss-mt: 12px;
     --ind-dismiss-pad: 7px 22px;
