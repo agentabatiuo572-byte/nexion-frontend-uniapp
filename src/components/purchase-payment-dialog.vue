@@ -545,9 +545,12 @@ const orderTopupNet = computed(() => s.step === 'network' && topupRouted.value);
 // A concluded payment has nothing left to offer behind its notice.
 const sheetOpen = computed(() => active.value && s.open && !s.pending && !s.concluded);
 useAutoRecovery({
-  active: () => sheetOpen.value && s.step === 'methods' && s.accountKey === app.accountKey,
-  failed: () => payment.sourceAccess('method', 'WALLET').status === 'ready'
-    && ['transient', 'limited'].includes(app.remoteWalletAccess.status),
+  // B157 needs a wallet shortfall on the network step; ordinary order top-ups do not.
+  active: () => sheetOpen.value && s.accountKey === app.accountKey
+    && (s.step === 'methods' || orderTopupNet.value && s.kind !== 'ORDER_PAY'),
+  failed: () => ['transient', 'limited'].includes(app.remoteWalletAccess.status)
+    && (s.step === 'methods' ? payment.sourceAccess('method', 'WALLET').status === 'ready'
+      : payment.sourceAccess('topup').status === 'ready' && topupAccess.value.status !== 'denied'),
   retry: () => app.refreshRemoteFleet(undefined, { coalesce: true }),
   retryNotBefore: app.fleetRetryNotBefore,
   repeatMs: 30_000,
