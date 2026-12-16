@@ -3454,6 +3454,7 @@ async function onConfirmPay() {
       const claimNo = freeTrial.authorityClaimNo;
       const legacyAccess = () => trialPaymentAccess(confirmationScope, claimNo, false);
       const canPayWallet = () => trialWalletAccess(replay ? originalAmount : exactTrialDue.value ?? originalAmount, legacyAccess);
+      const currentAmount = () => replay ? originalAmount : freeTrial.authoritativeQuote?.amountUSD ?? originalAmount;
       const paymentCurrent = () => isCurrentCheckoutRoute(confirmationScope) && (!!replay || (!trialQuoteScreenUnavailable.value
         && totalStillConfirmed(confirmedAmount) && confirmedTrialApplied === trialView.value.applied
         && confirmedTrialQuoteVersion === trialView.value.quoteVersion));
@@ -3478,8 +3479,8 @@ async function onConfirmPay() {
           {kind:'TRIAL_CONVERT',claimNo: claimNo ?? undefined,canAccess: legacyAccess, onReadDenied: rememberCheckoutTrialDenial,payload:{productNo:p.id,expectedAmountUsdt:originalAmount,quoteVersion:originalVersion},
             exactAmount: netPrice.value,
             legacyTrialExpiry: trialOptions.claimNo === freeTrial.authorityClaimNo && trialOptions.current.status === 'unsupported',
-            topupHref: shortfall => checkoutTrialTopupHref(confirmationScope, freeTrial.authoritativeQuote?.amountUSD ?? originalAmount, shortfall),
-            currentAmount: () => freeTrial.authoritativeQuote?.amountUSD,
+            topupHref: shortfall => checkoutTrialTopupHref(confirmationScope, currentAmount(), shortfall),
+            currentAmount,
             walletOnly: !!replay,
             scopeCurrent: () => isCurrentCheckoutRoute(confirmationScope),
             checkCurrent: async method => {
