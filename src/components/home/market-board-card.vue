@@ -19,7 +19,7 @@
       >{{ t.home.marketBoardOpen }}</text>
     </view>
 
-    <view v-if="homeMarketRows.length" class="home-market-table home-market-table--data" lang="en">
+    <view v-if="homeMarketRows.length" class="home-market-table home-market-table--data" :class="{ 'home-market-table--price-s': priceStep === 1, 'home-market-table--price-xs': priceStep === 2 }" lang="en">
       <view class="home-market-grid home-market-head grid">
         <text>{{ en.home.mbColTag }}</text>
         <text>{{ en.home.mbColModel }}</text>
@@ -44,7 +44,7 @@
           <HomeSparkline v-if="displayRow(row).sparkline" :data="displayRow(row).sparkline!" :color="deltaColor(row)" :height="18" :fill="false" />
           <text v-else class="home-market-row__meta">{{ marketBoardUnavailable }}</text>
         </view>
-        <view class="text-right">
+        <view class="home-market-row__value text-right">
           <text class="home-market-row__price">{{ displayRow(row).priceText }}</text>
           <text class="home-market-row__meta block">{{ displayRow(row).unitText }}</text>
         </view>
@@ -92,6 +92,12 @@ const MARKET_PLACEHOLDER_ROWS = 6;
 // board does not fall back to placeholders. Before any read succeeds, loading and a failed read keep the placeholder.
 const marketBoardState = computed(() => app.homeTruth ? "empty" : app.homeTruthStatus === "error" ? "failed" : "loading");
 const marketNavigation = createMarketBoardNavigation(navTo);
+// A long price steps the whole price column down (inline figure, then aux figure) so the name keeps its width (01.2, 10.1);
+// past that it ends in an ellipsis, and the row opens Earn, whose price tiles show it whole.
+const priceStep = computed(() => {
+  const longest = Math.max(0, ...homeMarketRows.value.map((row) => displayRow(row).priceText.length));
+  return longest > 9 ? 2 : longest > 8 ? 1 : 0;
+});
 
 function displayRow(row: AppHomeWorkload) {
   return presentHomeMarketWorkload(row, en);
@@ -117,8 +123,10 @@ function goEarn() {
    the same columns instead: cell padding stands in for the gaps and edge tracks, the head and every row share the widths
    of the longest price and change, and the name cell (width 100%, max-width 0, the table form of minmax(0, 1fr)) takes
    what is left. Beside that cell a column only keeps its content width, so the 1h line gets its 40px from its content.
-   The still placeholder keeps fixed columns there. */
-.home-market { --home-market-columns: 6px 44px minmax(0, 1fr) 40px max-content max-content 6px; }
+   The still placeholder keeps fixed columns there.
+   The name keeps room for the longest built-in workload name (LLM Inference) on one line, so rows stay 56px; a price that
+   does not fit gives way instead: the column steps down a size, then cuts the end with an ellipsis (the row opens Earn). */
+.home-market { --home-market-name-min: calc(var(--ui-type-list-title) * 7); --home-market-columns: 6px 44px minmax(var(--home-market-name-min), 1fr) 40px minmax(0, max-content) max-content 6px; }
 .home-market-table, .home-market-grid { column-gap: 6px; }
 .home-market-table { display: grid; grid-template-columns: var(--home-market-columns); }
 .home-market-grid { grid-column: 1 / -1; grid-template-columns: subgrid; }
@@ -135,7 +143,8 @@ function goEarn() {
   .home-market-table--data > .home-market-head > * { padding-top: 9px; padding-bottom: 9px; border-bottom: 1px solid var(--v5-border); }
   .home-market-table--data > .home-market-row + .home-market-row > * { border-top: 1px solid var(--v5-border); }
   .home-market-table--data .home-market-row__tag { line-height: 0; }
-  .home-market-table--data .home-market-row__name { width: 100%; max-width: 0; }
+  .home-market-table--data .home-market-row__name { width: 100%; max-width: 0; min-width: calc(7em + 6px); }
+  .home-market-table--data .home-market-row__price { max-width: calc(var(--ui-type-list-title) * 5); }
   .home-market-table--data .home-market-spark > * { display: inline-block; width: 40px; }
 }
 .home-market__title-note { font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); letter-spacing: 0; }
@@ -151,7 +160,10 @@ function goEarn() {
 .home-market-row__tag { display: flex; justify-self: start; }
 .home-market-row__name { min-width: 0; font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); color: var(--v5-ink); overflow-wrap: break-word; }
 /* Market list price: list-title size and line height, JetBrains Mono 500 (10.1, 01 §1.2); unit in the aux figure role. */
-.home-market-row__price { display: block; font: 500 var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-metric); color: var(--v5-ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.home-market-row__value { min-width: 0; }
+.home-market-row__price { display: block; overflow: hidden; font: 500 var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-metric); color: var(--v5-ink); white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.home-market-table--price-s .home-market-row__price { font-size: var(--ui-type-inline-figure); }
+.home-market-table--price-xs .home-market-row__price { font-size: var(--ui-type-meta); }
 .home-market-row__meta { font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); white-space: nowrap; }
 .home-market-row__delta { text-align: right; font: 500 var(--ui-type-inline-figure, var(--ui-type-list-subtitle))/var(--ui-type-inline-figure-lh, var(--ui-type-list-subtitle-lh)) var(--font-metric); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .home-market-empty { display: flex; align-items: center; min-height: 60px; box-sizing: border-box; padding: var(--v5-space-3) var(--ui-space-inset); border-radius: var(--v5-radius-m); background: var(--v5-surface); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); }
@@ -161,7 +173,7 @@ function goEarn() {
 .home-market-bar { height: 10px; border-radius: var(--v5-radius-full); background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
 .home-market-bar--tag { width: 40px; height: 24px; }
 @media (max-width: 360px) {
-  .home-market { --home-market-columns: 6px 44px minmax(0, 1fr) max-content max-content 6px; }
+  .home-market { --home-market-columns: 6px 44px minmax(var(--home-market-name-min), 1fr) minmax(0, max-content) max-content 6px; }
   .home-market-spark { display: none; }
   @supports not (grid-template-columns: subgrid) {
     .home-market { --home-market-columns: 6px 44px minmax(0, 1fr) 68px 50px 6px; }
