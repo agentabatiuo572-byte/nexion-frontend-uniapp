@@ -98,7 +98,9 @@ defineExpose({ claimReadBlocked, claimReadStatus, claimReadError, claimRetryNotB
 const claimWaitText = computed(() => !claimReadBlocked.value || voucher.remoteDenial ? ""
   : claimReadStatus.value === "error" ? t.value.voucher.loadRetrying : t.value.help.loadingMore);
 watch(() => voucher.remoteDenial, denial => {
-  if (denial && sheet.open) sheet.hide();
+  if (!denial || !sheet.open) return;
+  sheet.hide();
+  if (voucher.claimingVoucherId === null) toast.error(t.value.rewards.readDenied);
 }, { immediate: true, flush: 'sync' });
 
 // Showable = claimable (unclaimed) ∪ claimed-unused (ready to use), in stable
@@ -114,7 +116,13 @@ const vouchers = computed<VoucherDef[]>(() => {
 
 // A background catalogue read can remove the last offer without any click in this sheet.
 watch([() => sheet.open, claimReadStatus, vouchers], ([open, status, offers]) => {
-  if (!remoteApiEnabled || !open || offers.length || status !== "ready") return;
+  if (!remoteApiEnabled || !open || offers.length) return;
+  if (status === "error" && voucher.nonTransientCatalogFailure) {
+    hide();
+    if (voucher.claimingVoucherId === null) toast.error(t.value.ui.refreshFailed);
+    return;
+  }
+  if (status !== "ready") return;
   hide();
   // A claim's own read-back has its own receipt/refusal feedback.
   if (voucher.claimingVoucherId === null && !voucher.needsClaimRead) toast.error(t.value.voucher.claimUnavailable);

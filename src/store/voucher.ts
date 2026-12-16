@@ -98,6 +98,7 @@ export const useVoucher = defineStore("voucher", () => {
   const catalogLoadedAt = ref(0);
   const remoteStatus = ref<"idle" | "loading" | "ready" | "error">(remoteApiEnabled ? "idle" : "ready");
   const remoteError = ref("");
+  const nonTransientCatalogFailure = ref(false);
   const remoteDenial = shallowRef<unknown>();
   const claimingVoucherId = ref<string | null>(null);
   const pendingClaims = ref(new Map<string, PendingClaim>());
@@ -134,6 +135,7 @@ export const useVoucher = defineStore("voucher", () => {
     claimed.value = [];
     remoteCatalog.value = [];
     catalogLoadedAt.value = 0;
+    nonTransientCatalogFailure.value = false;
     catalogReady.value = cooling || !!remoteDenial.value || !remoteApiEnabled;
     remoteStatus.value = cooling || remoteDenial.value ? "error" : "idle";
     if (!cooling && !remoteDenial.value) remoteError.value = "";
@@ -150,6 +152,7 @@ export const useVoucher = defineStore("voucher", () => {
       }));
     catalogLoadedAt.value = mockServerNow();
     catalogReady.value = true;
+    nonTransientCatalogFailure.value = false;
     remoteStatus.value = "ready";
     remoteError.value = "";
     presentationClaimable.value = claimableVouchers.value;
@@ -300,8 +303,11 @@ export const useVoucher = defineStore("voucher", () => {
       remoteDenial.value = isReadRefusal(cause) ? cause : undefined;
       if (remoteDenial.value) {
         clearPaidRead();
+        clearRemoteFacts();
+        invalidateTabSnapshots(["vouchers"], snapshotWrite);
       }
-      if (!isTransientReadFailure(cause)) { clearRemoteFacts(); invalidateTabSnapshots(["vouchers"], snapshotWrite); }
+      // A failed read is not an empty catalogue. Keep the last display; only ready permits a new claim.
+      nonTransientCatalogFailure.value = !isTransientReadFailure(cause);
       // 拉取失败也算「等到头了」:再等下去只会把自动弹层无限期卡住,让位给下一个候选。
       catalogReady.value = true;
       remoteStatus.value = "error";
@@ -655,6 +661,7 @@ export const useVoucher = defineStore("voucher", () => {
     catalogReady,
     remoteStatus,
     remoteError,
+    nonTransientCatalogFailure,
     remoteDenial,
     catalogLoadedAt,
     presentationOffers,
