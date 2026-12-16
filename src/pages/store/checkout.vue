@@ -463,7 +463,7 @@ import { useApp } from "@/store/app";
 import { useOrders, type Order } from "@/store/orders";
 import { useAuth } from "@/store/auth";
 import { acquireAccountCommandKey, readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
-import { readCheckoutOrderPointer, rememberCheckoutOrder, recoverCheckoutOrder, routeRecoveredCheckoutOrder, forgetCheckoutOrder, readCheckoutTradein, finishCheckoutTradein, hasKnownCheckoutTradeinStatus, type CheckoutTradeinRecovery } from "@/lib/checkout-order-recovery";
+import { readCheckoutOrderPointer, rememberCheckoutOrder, recoverCheckoutOrder, routeRecoveredCheckoutOrder, forgetCheckoutOrder, checkoutTradeinDue, readCheckoutTradein, finishCheckoutTradein, hasKnownCheckoutTradeinStatus, type CheckoutTradeinRecovery } from "@/lib/checkout-order-recovery";
 import { checkoutCreateRequest, confirmedOrderAmountUsdt, readCheckoutCreate, rememberCheckoutCreate, forgetCheckoutCreate, completeFailedCheckoutCreate, type PendingCheckoutCreate } from '@/lib/checkout-create-recovery';
 import { orderPaymentRejection, orderTrialConversionRequired, trialConversionReviewHref, tradeinPaymentRejection, tradeinRejectionKey, tradeinRejectionToast, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
 import { CheckoutRouteFence, type CheckoutRouteScope } from "@/lib/checkout-route-fence";
@@ -1959,14 +1959,15 @@ const tradeinCommandAccess = shallowRef<{ key: string; access: PaymentAccess } |
 const tradeinReview = shallowRef<{ key: string; quote: CanonicalTradeinQuote } | null>(null);
 const originalTradein = shallowRef<CheckoutTradeinRecovery | null>(null);
 const unpaidTradein = shallowRef<CheckoutTradeinRecovery | null>(null);
-function tradeinOrderLine(quote: CanonicalTradeinQuote) {
+function tradeinOrderLine(original: CheckoutTradeinRecovery) {
+  const quote = original.tradeinQuote;
   const productName = productDisplayName(quote.targetProductNo, t.value.headerTitles.storeProduct, quote.targetProductName);
-  return capacityOrderLine({ productName, payableUsdt: quote.payableUsdt }, 6);
+  return capacityOrderLine({ productName, payableUsdt: checkoutTradeinDue(original) }, 6);
 }
 const tradeinUnpaidView = computed(() => {
-  const quote = unpaidTradein.value?.tradeinQuote;
-  if (!quote || !remoteTradeinRecoveryError.value) return null;
-  return { title: t.value.tradein.tradeinUnpaid, line: tradeinOrderLine(quote),
+  const original = unpaidTradein.value;
+  if (!original || !remoteTradeinRecoveryError.value) return null;
+  return { title: t.value.tradein.tradeinUnpaid, line: tradeinOrderLine(original),
     note: t.value.tradein.recoveryNoReorder, busy: remoteTradeinRecoveryBusy.value };
 });
 async function resumeUnpaidTradein() {
@@ -2560,7 +2561,7 @@ const tradeinCheckingView = computed(() => {
   if (!original || !remoteTradeinRecoveryError.value || unpaidTradein.value || tradeinRefusalView.value
       || tradeinLayerDenial.value?.eligibility === 'unavailable'
       || tradeinConflictView.value || original.tradeinInputChanged || tradeinInputChanged.value || tradeinReadDenial.value) return null;
-  return { title: t.value.tradein.recoveryPending, line: tradeinOrderLine(original.tradeinQuote),
+  return { title: t.value.tradein.recoveryPending, line: tradeinOrderLine(original),
     note: t.value.tradein.recoveryCheckingNote };
 });
 const checkoutResultReading = ref(false);

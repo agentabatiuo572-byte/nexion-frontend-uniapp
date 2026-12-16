@@ -408,7 +408,7 @@ import { asApiError, isApiRefusal, isRobotOperationForbidden } from "@/api/error
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { useDialogA11y } from "@/composables/use-dialog-a11y";
 import { releaseAccountCommandKey, readAccountRow, writeAccountRow, type AccountCommandRow } from "@/store/account-scoped-storage";
-import { readCheckoutTradein, type CheckoutTradeinRecovery } from "@/lib/checkout-order-recovery";
+import { checkoutTradeinDue, readCheckoutTradein, type CheckoutTradeinRecovery } from "@/lib/checkout-order-recovery";
 import { CAPACITY_RECOVERY_TABLE, capacityIntent, capacityPaymentKind, readCapacityPending, type CapacityPending } from '@/lib/capacity-command-recovery';
 import { releasePurchaseCallerRecord } from '@/lib/purchase-caller-record';
 import { CAPACITY_COMMAND_TABLE, type PendingKeepCommand } from "@/lib/keep-command-recovery";
@@ -2187,6 +2187,7 @@ const recoveryNotice = computed(() => {
   const s = state.value;
   if (!recoveryNoticeOpen.value || s.kind !== "tradein") return null;
   const quote = purchaseRecoveryRecord.value?.tradeinQuote ?? null;
+  const due = purchaseRecoveryRecord.value ? checkoutTradeinDue(purchaseRecoveryRecord.value) : null;
   const oldDevice = quote ? app.devices.find((d) => Number(d.id) === quote.sourceDeviceId) : undefined;
   const oldName = sourceDeviceLabel(oldDevice, quote?.sourceProductName);
   const newKind = quote?.targetProductNo ?? s.newKind;
@@ -2196,7 +2197,7 @@ const recoveryNotice = computed(() => {
     : quote?.targetDeviceStatus === "ACTIVE" ? t.value.tradein.recoveryTargetActiveFate
       : quote ? t.value.myDevices.inventorySectionActivationUnconfirmed : "—";
   return { oldDevice, oldName, newKind, newName, newFate, newImageUrl: getProduct(newKind)?.imageUrl ?? null,
-    due: quote ? amountParts(quote.payableUsdt, 6) : null };
+    due: due === null ? null : amountParts(due, 6) };
 });
 // The capacity resume confirm (board B-6c): the machine and the amount still due, from the saved original command.
 const capacityNotice = computed(() => {

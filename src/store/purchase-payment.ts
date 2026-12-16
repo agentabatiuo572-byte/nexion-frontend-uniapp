@@ -2096,9 +2096,11 @@ async function recoverTradeinOriginal(accountKey: string, checkout: CheckoutTrad
   const intent = await readNumberedIntent('TRADE_IN', link.intentNo, true, applies, recoverDenied);
   if (!applies() || !intent || !isVisiblePayment(intent)) return;
   if (link.commandKey && link.commandKey !== intent.commandKey) throw new Error('PURCHASE_PAYMENT_RESPONSE_INVALID');
-  if (!link.commandKey) rememberCheckoutOrder(accountKey, { ...checkout, tradeinOriginal: { ...link, commandKey: intent.commandKey } });
-  const payload = { sourceDeviceId: checkout.tradeinQuote.sourceDeviceId, targetProductNo: checkout.productNo,
-    expectedPayableUsdt: intent.businessAmountUsdt ?? intent.subtotalUsdt };
+  const expectedPayableUsdt = intent.businessAmountUsdt ?? intent.subtotalUsdt;
+  const payableUsdt = Number(expectedPayableUsdt);
+  if (!link.commandKey || link.payableUsdt !== payableUsdt)
+    rememberCheckoutOrder(accountKey, { ...checkout, tradeinOriginal: { ...link, commandKey: intent.commandKey, payableUsdt } });
+  const payload = { sourceDeviceId: checkout.tradeinQuote.sourceDeviceId, targetProductNo: checkout.productNo, expectedPayableUsdt };
   const pending: PendingExternal = { ...originalFromConflict({ kind: 'TRADE_IN', intentNo: link.intentNo,
     fingerprint: JSON.stringify(['TRADE_IN', payload]), summary }, intent), tradeinCheckoutKey: checkout.commandKey };
   if (!resumeAllowed(pending)) return;
