@@ -1025,8 +1025,9 @@ onUnmounted(() => { uni.offAppHide(appHide); uni.offAppShow(appShow); if (active
 /* Reserved space under the bank page (CASHIER_FOOT); the native bank webview ends where it starts. */
 .pp-cashier__foot { flex: none; height: 146px; }
 .pp-cashier__tray { position: fixed; z-index: 1; display: flex; flex-direction: column; }
-/* The note keeps two lines in every language so the tray height never changes. */
-.pp-cashier__note { box-sizing: content-box; height: 32px; display: flex; align-items: center; justify-content: center; overflow-wrap: break-word; }
+/* The note reserves two lines, so the tray fits the space kept under the bank page (CASHIER_FOOT). A longer note (Indonesian at
+   360) grows it rather than running into the button: the note stays 8px above the button (04 §4.0 悬浮托盘). */
+.pp-cashier__note { box-sizing: content-box; min-height: 32px; display: flex; align-items: center; justify-content: center; overflow-wrap: break-word; }
 .pp-cashier__row2 { display: flex; gap: 8px; }
 .pp-cashier__done { flex: 1; }
 

@@ -66,7 +66,7 @@
             class="pool-history-row"
             :style="historyRowStyle(i === poolHistory.length - 1)"
           >
-            <view class="pool-record-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 5 4 5 5-7 5 7 4-5-3 13H6zM7 21h10" /></svg></view>
+            <NxIconTile class="pool-record-icon" tone="amber" size="s"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 5 4 5 5-7 5 7 4-5-3 13H6zM7 21h10" /></svg></NxIconTile>
             <view>
               <text class="block" :style="{ fontSize: 'var(--ui-type-list-title)', color: 'var(--v5-ink)' }">{{ h.weekId }}</text>
               <text v-if="poolTotalText(h)" class="block font-mono-tabular" :style="{ fontSize: '12px', color: 'var(--v5-ink-3)' }">{{ poolTotalText(h) }}</text>
@@ -108,6 +108,7 @@ import type { TeamLeadershipPoolSnapshot } from "@/api/team-insights-api";
 import { isReadAuthorizationDenial, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import NxButton from "@/components/ui/nx-button.vue";
+import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import { leadershipPoolReadFailure } from "@/lib/leadership-pool-state";
 import { createPayoutClock } from "@/lib/payout-clock";
 import { useAuth } from '@/store/auth';
@@ -419,7 +420,8 @@ useAutoRecovery({
 .pool-history-row:last-of-type { border-radius: 0 0 var(--ui-radius-surface) var(--ui-radius-surface); }
 .pool-history-row:only-of-type { border-radius: var(--ui-radius-surface); }
 .pool-history-row > view { flex: 1; min-width: 0; }
-.pool-history-row > .pool-record-icon { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; border-radius: 12px; color: var(--v5-warning); background: color-mix(in srgb, var(--v5-warning) 16%, transparent); }
+/* Shared list-row icon tile (NxIconTile s 32); keep it out of the text column's flex: 1. */
+.pool-history-row > .pool-record-icon { flex: none; }
 .pool-record-amount { color: var(--v5-brand); font-size: var(--ui-type-list-title); line-height: var(--ui-type-list-title-lh); font-weight: 600; }
 .pool-history-row > text { max-width: 52%; text-align: right; overflow-wrap: break-word; }
 .pool-action { display: inline-flex; align-items: center; justify-content: space-between; gap: var(--v5-space-3); min-height: 44px; color: var(--v5-ink-2); font-size: var(--ui-type-button); line-height: var(--ui-type-button-lh); }

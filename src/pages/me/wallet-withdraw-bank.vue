@@ -1420,9 +1420,9 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 
 <style scoped>
 .bank-withdraw { padding: 0 16px 40px; color: var(--v5-ink); font-family: var(--font-v5); }
-.muted { display: block; color: var(--v5-ink-3); font-size: 12px; line-height: 1.6; overflow-wrap: break-word; }
+.muted { display: block; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .loading { margin-bottom: 12px; }
-.account-card, .amount-card { border-radius: 16px; background: var(--v5-surface-2); padding: 18px; margin: 20px 0; }
+.account-card, .amount-card { border-radius: var(--ui-radius-surface); background: var(--v5-surface-2); padding: 18px; margin: 20px 0; }
 .amount-card--result { text-align: center; }
 .amount-card--result > .first-read__bar { margin-inline: auto; }
 .row > .row__account { font-family: var(--font-metric); letter-spacing: .5px; }
@@ -1467,7 +1467,7 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 /* Margins collapse, so a second text button right below takes 34: the two 44px hit layers keep 8 between them. */
 .bank-withdraw .page-text-action + .page-text-action { margin-top: 34px; }
 /* NxCheckbox locks at its own 50% (03 §3.3). */
-[aria-disabled="true"]:not(.nx-button, .nx-checkbox) { opacity: .4; cursor: default; }
+[aria-disabled="true"]:not(.nx-button, .nx-checkbox) { opacity: .5; cursor: default; }
 .amount-input { display: flex; align-items: center; gap: 8px; border: 1px solid var(--v5-border-strong); border-radius: 12px; padding: 8px 12px; }
 .amount-input input { flex: 1; min-width: 0; font-size: 26px; height: 44px; color: var(--v5-ink); }
 .limits { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--v5-ink-3); margin-top: 12px; line-height: 1.5; }
@@ -1476,7 +1476,7 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 .rules-link { display: flex; justify-content: flex-end; min-height: 44px; align-items: center; margin: 4px 0 0; }
 .rules-link :deep(text) { white-space: nowrap; }
 .details { margin: 20px 0; }
-.row { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--v5-border); font-size: var(--ui-type-list-subtitle); }
+.row { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--v5-border); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
 /* The label wraps before a value is squeezed: amounts and dates stay on one line, the code ellipsizes in the middle. */
 .row > text:first-child { flex: 0 1 auto; min-width: 0; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .row > text:last-child { flex: none; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
