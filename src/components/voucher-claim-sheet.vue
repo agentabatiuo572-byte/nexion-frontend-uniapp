@@ -151,7 +151,8 @@ function ctaMode(v: VoucherDef): "use" | "retry" | "claim" {
   return state === "unconfirmed" || (state === "checking" && voucher.claimingVoucherId === v.id) ? "retry" : "claim";
 }
 function claimFeedback(outcome: Awaited<ReturnType<typeof voucher.claimFromSheet>>) {
-  if (outcome === "claimed") toast.success(t.value.voucher.claimedToast);
+  if (outcome === "already-claimed") hide();
+  if (outcome === "claimed" || outcome === "already-claimed") toast.success(t.value.voucher.claimedToast);
   if (outcome === "rejected") {
     // A refusal the server settled is told once, in a toast (03 §3.5.1, 3.5.2), whether or not the read-back after it
     // succeeded: a sold-out voucher says so, any other settled refusal is one neutral line (copy rules: not how it was
