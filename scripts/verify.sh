@@ -1690,8 +1690,10 @@ if "$NODE_BIN" -e '
   if(appContinue.__staticallyHidden) throw new Error("App continue CTA is statically unreachable or hidden");
   const appContinueCssBlocker=appCssBlocker(appSuccess.styles,appContinue);
   if(appContinueCssBlocker) throw new Error(`App continue CTA is blocked by platform CSS: ${appContinueCssBlocker}`);
-  if(staticAttr(appContinue,"role")!=="button"||staticAttr(appContinue,"tabindex")!=="0") throw new Error("App continue CTA lost button semantics");
-  if(!hasHandler(appContinue,"click")||!hasHandler(appContinue,"keydown",["enter","prevent"])||!hasHandler(appContinue,"keydown",["space","prevent"])) throw new Error("App continue CTA lost click/Enter/Space.prevent handlers");
+  // 共享 NxButton 根节点自带 role=button、tabindex 和 Enter/Space 激活（03 §3.1），这里只认它的点击；手写按钮仍要静态写全。
+  const sharedContinue=appContinue.tag==="NxButton";
+  if(!sharedContinue&&(staticAttr(appContinue,"role")!=="button"||staticAttr(appContinue,"tabindex")!=="0")) throw new Error("App continue CTA lost button semantics");
+  if(!hasHandler(appContinue,"click")||(!sharedContinue&&(!hasHandler(appContinue,"keydown",["enter","prevent"])||!hasHandler(appContinue,"keydown",["space","prevent"])))) throw new Error("App continue CTA lost click/Enter/Space.prevent handlers");
   if(appSuccess.hasOfficialIdentifier||appSuccess.hasWindowOpenCall) throw new Error("App output retained H5 download behavior");
   if(appSuccess.templateExpressions.some((expression)=>/doneWhyApp|doneOfficialDownload/.test(expression))) throw new Error("App output retained H5 reminder copy bindings");
   if(/doneComingSoon|APP 即将上线|APP launching soon/.test(success)) throw new Error("obsolete success-page coming-soon contract remains");
