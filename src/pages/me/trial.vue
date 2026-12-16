@@ -564,7 +564,7 @@ const claimPriceDiffers = computed(() => {
 });
 const buyTitle = computed(() => {
   if (earlySaving.value) return fmt(selectedOption.value && !selectedOption.value.isTrialProduct ? detail.value.earlyTitleOther : detail.value.earlyTitle, {
-    device: ticketDeviceName.value, amount: usdtShort(ticketDiscounts.value.early),
+    device: ticketDeviceName.value, amount: visibility.hidden ? `${visibility.mask(0)}\u00A0USDT` : usdtShort(ticketDiscounts.value.early),
   });
   return isGrace.value ? detail.value.graceTitle : "";
 });

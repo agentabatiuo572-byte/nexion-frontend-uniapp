@@ -158,7 +158,7 @@ const SETTLED_REGISTRATION_CONFLICTS = new Set([
   "USER_REGISTRATION_SPONSOR_STATE_CHANGED",
   "USER_REGISTRATION_SPONSOR_ENVIRONMENT_MISMATCH",
 ]);
-function isSettledRegistrationConflict(error: unknown): boolean {
+export function isSettledRegistrationConflict(error: unknown): boolean {
   return error instanceof ApiError
     && ((error.kind === "http" && error.status === 409) || (error.kind === "business" && error.code === 409))
     && SETTLED_REGISTRATION_CONFLICTS.has(error.message);
