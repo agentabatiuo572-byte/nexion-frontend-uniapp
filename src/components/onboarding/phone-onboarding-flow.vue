@@ -310,6 +310,7 @@ watch(authenticatedAccountKey, (next, previous) => {
   replacementSource.value = null;
   currentPhoneActive.value = false;
   activationIntent = null;
+  rejectedRevision = null;
   activationOutcome.value = "idle"; activationCompleted = false;
   phoneReads.value = {};
   receiptNotFound.value = false;
@@ -339,6 +340,7 @@ const nativePhoneAvailable = hasNativePhoneRuntime();
 const iosPhone = nativePhonePlatform() === "ios";
 type ActivationIntent = PhoneCommand<"activate">;
 let activationIntent: ActivationIntent | null = null;
+let rejectedRevision: number | null = null;
 let deferIntent: PhoneCommand<"defer"> | null = null;
 const currentPhoneActive = ref(false);
 const calibrationReadback = createPhoneWriteReadback();
@@ -350,7 +352,7 @@ const activationBusy = ref(false);
 let activationCompleted = false;
 
 function calibrationOptions(scope = currentScope()) {
-  return { deviceId: getDeviceId(), accountKey: accountKey(), isCurrent: () => scopeIsCurrent(scope) };
+  return { deviceId: getDeviceId(), accountKey: accountKey(), recalibrate: isRecal.value, isCurrent: () => scopeIsCurrent(scope) };
 }
 
 async function acceptCalibration(result: OnboardingCalibration, options: ReturnType<typeof calibrationOptions>, knownActive?: boolean) {
@@ -379,6 +381,7 @@ async function acceptCalibration(result: OnboardingCalibration, options: ReturnT
 function restorePhoneWrite(options: ReturnType<typeof calibrationOptions>) {
   activationIntent = readPhoneCommand(options, "activate");
   if (activationIntent) {
+    if (activationIntent.recalibrate) isRecal.value = true;
     if (!standalone.value && !isEstimate.value) { goToEstimate(); return true; }
     activationOutcome.value = "unconfirmed";
     failActivation(null);
@@ -387,13 +390,16 @@ function restorePhoneWrite(options: ReturnType<typeof calibrationOptions>) {
   }
   deferIntent = readPhoneCommand(options, "defer");
   if (deferIntent) {
+    if (deferIntent.recalibrate) isRecal.value = true;
     leaveAfterDeferral = true;
     deferOutcome.value = "unknown";
     phase.value = isEstimate.value ? "calibrating" : "error";
     void deferRecovery.retry();
     return true;
   }
-  if (!calibrationFlow.restore(options)) return false;
+  const calibrationIntent = calibrationFlow.restore(options);
+  if (!calibrationIntent) return false;
+  if (calibrationIntent.recalibrate) isRecal.value = true;
   if (isEstimate.value) { goToCalibration(); return true; }
   readOnlyWait.value = true;
   calibrationWritePending.value = true;
@@ -463,6 +469,7 @@ async function startCalibration({ force = false, resend = false }: {
       || activationOutcome.value !== "idle" || deferOutcome.value === "unknown" || deferSyncPending.value) return;
   if (loginCheckNeeded.value) { void openFlow(); return; }
   calibrationBusy.value = true;
+  rejectedRevision = null;
   activationOutcome.value = "idle";
   failureCode.value = "";
   deferOutcome.value = null;
@@ -555,7 +562,9 @@ async function recoverCalibration(recoverDenied = false) {
       return;
     }
     recalibrationRequested = false;
-    if (result && (pending || active || !isRecal.value)) {
+    const canReuse = rejectedRevision === null ? !isRecal.value : result?.revision === rejectedRevision;
+    rejectedRevision = null;
+    if (result && (pending || active || canReuse)) {
       await acceptCalibration(result, options, active);
     } else if (isEstimate.value) {
       canonical.value = null;
@@ -670,7 +679,8 @@ const resultActive = computed(() => phase.value === "result" && currentPhoneActi
 const estimateShown = computed(() => nativePhoneAvailable && isEstimate.value && phase.value !== "error");
 const estimateView = computed(() => resultReadRecovering.value ? "read-failed" : hasCalibration.value ? "detected" : "loading");
 const backLocked = computed(() => activationBusy.value || (phase.value === "calibrating" && !readOnlyWait.value));
-const resultActionLabel = computed(() => resultActive.value ? t.value.ui.notFoundCta
+const resultActionLabel = computed(() => isLogin && phase.value === "calibrating" && readOnlyWait.value ? t.value.ui.loading
+  : resultActive.value ? t.value.ui.notFoundCta
   : isEstimate.value || standalone.value ? t.value.onboarding.activatePhone : t.value.onboarding.viewEstimate);
 
 type HeadIcon = "check" | "return" | "clock" | "failed" | "alert";
@@ -793,10 +803,9 @@ function measureDial() {
     void nextTick(() => {
       uni.createSelectorQuery().in(pageInstance.proxy).select(".cn-dialwrap").boundingClientRect().exec((again: (UniApp.NodeInfo | null)[]) => {
         const box = again[0] ?? wrap;
-        if (box?.height) {
-          dialSize.value = Math.max(dialGeo.min, Math.min(dialGeo.max, Math.floor(box.height)));
-          dialTagTop.value = Math.round((box.height + dialSize.value) / 2 + 12);
-        }
+        if (!box?.height) return; // The dialMode watcher measures again when the dial returns.
+        dialSize.value = Math.max(dialGeo.min, Math.min(dialGeo.max, Math.floor(box.height)));
+        dialTagTop.value = Math.round((box.height + dialSize.value) / 2 + 12);
         dialMeasured = true;
         dialReady.value = true;
       });
@@ -901,7 +910,7 @@ function receiveDialMotionEnd(receipt: DialMotionReceipt) {
 
 watch([dialMode, () => scanTarget.value, () => bar.value.kind, () => t.value.onboarding.iosActivateLater], ([mode]) => {
   void nextTick(() => {
-    if (mode && !dialMeasured) measureDial();
+    if (dialMode.value && !dialMeasured) measureDial();
     if (!mode) measureBar();
     if (mode === "result" || scanTarget.value !== null) {
       dialUnitSize.value = dialGeo.unit;
@@ -930,8 +939,10 @@ function retryCalibration(event?: Event) {
   if (failureFeedback.value?.action === "recalibrate") { recalibrateNow(); return; }
   if (failedAction.value === "activate") {
     if (!canonical.value?.calibrationAvailable) {
-      if (isEstimate.value) goToCalibration();
-      else phase.value = "intro";
+      readOnlyWait.value = true;
+      phase.value = "calibrating";
+      resultReadRecovering.value = true;
+      void resultRecovery.retry();
       return;
     }
     onActivate(event);
@@ -1036,7 +1047,9 @@ async function applyActivationRead(outcome: ActivationReadOutcome, scope: Reques
     else phase.value = "intro";
   }
   if (outcome.kind === "rejected") {
-    if (outcome.calibration) canonical.value = outcome.calibration;
+    const revision = activationIntent?.revision;
+    canonical.value = outcome.calibration?.revision === revision ? outcome.calibration : null;
+    rejectedRevision = canonical.value ? null : revision ?? null;
     settleActivationCommand();
     activationOutcome.value = "idle";
     throw new Error(outcome.reason);

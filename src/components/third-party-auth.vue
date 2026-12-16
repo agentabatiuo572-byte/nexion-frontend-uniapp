@@ -67,7 +67,7 @@ import { showNativeRegistrationSuccess } from "@/auth/registration-welcome-gift"
 import { navReset, navTo } from "@/lib/route";
 import { toast } from "@/store/ui";
 import { useLocaleStore } from "@/store/locale";
-import { ApiError } from "@/api/errors";
+import { ApiError, isAmbiguousOutcome } from "@/api/errors";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
@@ -229,7 +229,9 @@ function cancel() {
   emit("busy", false);
 }
 function cancelFromUser() {
-  if (submitting.value) return;
+  if (!submitting.value) closeOwnedFlow();
+}
+function closeOwnedFlow() {
   if (props.intent === "LOGIN" && !authApi.pendingLogin()
       && authApi.pendingLoginContext()?.context.flowId === flow.value?.flowId) authApi.cancelLoginChallenge();
   cancel();
@@ -377,10 +379,16 @@ async function complete(captchaTicket?: string) {
         // Leave the durable attempt intact. The shared login recovery UI owns
         // ambiguous completion, including recovery after this flow has expired.
         cancel(); message.value = t.value.login.unknownAttempt;
-      } else if (cause instanceof ApiError && cause.message === "OAUTH_LOGIN_EXPIRED") {
-        cancel(); toast.error(errorMessage(cause));
       } else if (cause instanceof ApiError && ["USER_CAPTCHA_REQUIRED", "USER_CAPTCHA_TICKET_INVALID"].includes(cause.message)) showCaptcha.value = true;
-      else if (!sponsorRefused(cause)) toast.error(errorMessage(cause));
+      else if (props.intent !== "LOGIN" && cause instanceof ApiError && cause.message === "OAUTH_LOGIN_EXPIRED") {
+        cancel(); toast.error(errorMessage(cause));
+      } else if (!sponsorRefused(cause)) {
+        // A settled refusal of this login ends the flow and stays on the page; a server or network failure keeps it for a retry.
+        if (props.intent === "LOGIN" && cause instanceof ApiError && !isAmbiguousOutcome(cause)) {
+          closeOwnedFlow();
+          message.value = errorMessage(cause);
+        } else toast.error(errorMessage(cause));
+      }
     }
   // A refused link keeps the typed password for correction (03 §3.3); success and cancel clear it through cancel().
   } finally { submitting.value = false; }

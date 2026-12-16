@@ -391,6 +391,8 @@ watch(formBusy, syncRegistrationResult, { immediate: true, flush: "sync" });
 const otpActionsBlocked = computed(() => registrationInFlight.value || registrationResultPending.value);
 const resendInText = computed(() => (t.value.register.resendIn || "{s}s").replace("{s}", String(resendLeft.value)));
 const waitingToResend = computed(() => step.value === 1 && !otpRequestId.value && resendLeft.value > 0);
+const signupLimitReason = ref("");
+watch(resendLeft, left => { if (!left) signupLimitReason.value = ""; });
 // Required, valid phone, no code typed or locked: the CTA stays greyed like the phone-not-ready state and its
 // reason line asks for the code.
 const inviteMissing = computed(() => inviteRequired.value && !lockedRef.value && !invite.value.trim());
@@ -426,7 +428,7 @@ const ctaDisabledReason = computed(() => {
   if (step.value === 2) return t.value.register.ctaDisabledCode;
   return t.value.register.ctaDisabledPassword;
 });
-const inlineError = computed(() => error.value === blockingStatusReason.value ? null : error.value);
+const inlineError = computed(() => signupLimitReason.value || (error.value === blockingStatusReason.value ? null : error.value));
 const ctaDescriptionId = computed(() => {
   if (oauthBusy.value) return "rg-cta-reason";
   if (ctaEnabled.value || busy.value) return undefined;
@@ -436,7 +438,8 @@ const ctaDescriptionId = computed(() => {
   return inviteRequiredError.value && ctaDisabledReason.value === t.value.register.ctaDisabledInvite
     ? "register-invite-error" : "rg-cta-reason";
 });
-const showCtaReason = computed(() => ctaDescriptionId.value === "rg-cta-reason");
+const showCtaReason = computed(() => ctaDescriptionId.value === "rg-cta-reason"
+  || (ctaDescriptionId.value === "rg-error" && waitingToResend.value));
 function showOauthUnavailable(provider: string) {
   toast.info(fmt(t.value.register.oauthUnavailableTitle, { provider }), t.value.register.oauthUnavailableBody);
 }
@@ -574,7 +577,7 @@ function pickCountry(c: string) {
 }
 
 function onCta() {
-  if (busy.value) return;
+  if (busy.value || waitingToResend.value) return;
   if (requiresOriginalRegistrationRecovery(authApi, { countryCode: country.value, phone: phoneClean.value })) {
     error.value = t.value.login.unknownAttempt;
     return;
@@ -586,8 +589,7 @@ function onCta() {
       void nextTick(() => { inviteFocused.value = true; });
       return;
     }
-    // The existing reason line counts down until a fresh send is possible.
-    error.value = waitingToResend.value ? null : ctaDisabledReason.value;
+    error.value = ctaDisabledReason.value;
     return;
   }
   if (step.value === 1) void goSendCode();
@@ -739,7 +741,6 @@ function geoText(code: unknown): string | null {
 function isCurrentRemoteRegistrationAttempt(context: RemoteRegistrationAttemptContext): boolean {
   return mounted
     && context.version === otpFlowVersion
-    && step.value === 3
     && fullPhone.value === context.phone
     && otpRequestId.value === context.challengeNo;
 }
@@ -754,10 +755,11 @@ function registrationErrorText(cause: unknown): string {
 
 function recoverRejectedRegistration(cause: unknown, sentSponsorCode: string | null): boolean {
   const required = registrationSponsorRejection(cause) === "required";
-  if (!(cause instanceof ApiError) || (cause.kind !== "http" && !required)) return false;
-  const invalidOtp = cause.status === 422 && cause.message === "USER_REGISTRATION_OTP_INVALID";
-  const signupLimited = cause.status === 409
+  if (!(cause instanceof ApiError)) return false;
+  const signupLimited = ((cause.kind === "http" && cause.status === 409) || (cause.kind === "business" && cause.code === 409))
     && ["USER_REGISTRATION_K1_IP_LIMIT", "USER_REGISTRATION_DEVICE_LIMIT"].includes(cause.message);
+  if (cause.kind !== "http" && !required && !signupLimited) return false;
+  const invalidOtp = cause.status === 422 && cause.message === "USER_REGISTRATION_OTP_INVALID";
   const sponsorRejected = cause.message === "USER_REGISTRATION_SPONSOR_NOT_FOUND" || cause.message === "USER_REGISTRATION_SPONSOR_INVALID";
   if (!invalidOtp && !signupLimited && !sponsorRejected && !required) return false;
   resetRejectedRegistrationOtp();
@@ -770,7 +772,8 @@ function recoverRejectedRegistration(cause: unknown, sentSponsorCode: string | n
     rejectSponsorCode(sentSponsorCode);
     return true;
   }
-  error.value = invalidOtp ? null : t.value.register.errorSignupLimited;
+  if (signupLimited && waitingToResend.value) signupLimitReason.value = t.value.register.errorSignupLimited;
+  else error.value = invalidOtp ? null : t.value.register.errorSignupLimited;
   return true;
 }
 
@@ -1153,7 +1156,8 @@ function prospectiveIdentity() {
   return `${country.value}${phoneClean.value}@demo.nexgrid.ai`;
 }
 function back() {
-  invalidateOtpFlow();
+  // Moving back a step does not cancel a submitted registration for this number and challenge.
+  if (!registrationInFlight.value) invalidateOtpFlow();
   error.value = null;
   registrationRisk.value = null;
   verifying.value = false;

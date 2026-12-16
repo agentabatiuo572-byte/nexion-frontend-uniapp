@@ -46,7 +46,7 @@ export function createPhoneCalibrationFlow(deps: {
     reset() { intent = null; },
     restore(options: Options) {
       intent = readPhoneCommand(options, "calibrate");
-      return !!intent;
+      return intent;
     },
     hasPendingWrite() { return intent !== null; },
     async read(options: Options): Promise<OnboardingCalibration | null> {
