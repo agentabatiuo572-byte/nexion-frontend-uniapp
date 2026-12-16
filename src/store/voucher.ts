@@ -71,7 +71,7 @@ type PendingClaim = {
   key: string;
   status: "checking" | "unconfirmed";
 };
-type ClaimOutcome = "claimed" | "rejected" | "unknown" | "pending" | "cooldown" | "skipped";
+type ClaimOutcome = "claimed" | "already-claimed" | "rejected" | "unknown" | "pending" | "cooldown" | "skipped";
 
 // 旧设备级单键 "nexgrid-voucher-v1" 废弃(存量无账号归属,mock 可重建);券包账本按账号分行。
 const ACCOUNTS_KEY = "nexgrid-voucher-accounts-v1"; // { [accountKey]: { claimed: ClaimRecord[] } }
@@ -388,7 +388,8 @@ export const useVoucher = defineStore("voucher", () => {
         const refreshed = await readBackRemote(claimIsCurrent);
         if (!claimIsCurrent()) return "skipped";
         if (isApiRefusal(cause, 409, "VOUCHER_ALREADY_CLAIMED")) {
-          return refreshed && isClaimed(id) ? "claimed" : "skipped";
+          const grant = refreshed && remoteCatalog.value.find(item => item.id === id && item.grantId);
+          return grant && isClaimed(id) ? "claimed" : "already-claimed";
         }
         return "rejected";
       }
