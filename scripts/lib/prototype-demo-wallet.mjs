@@ -3,7 +3,7 @@ import { accountDeletionWallet, demoDeletionHistory } from './prototype-demo-acc
 import { demoH4Credits, demoH4Savers, demoH4TeamMembers, demoTeamBusinessDate } from './prototype-demo-events.mjs';
 import { demoDeletionStake } from './prototype-demo-staking.mjs';
 import { demoHasLongTasks } from './prototype-demo-long-content.mjs';
-import { previewSelectedAccountId } from './prototype-demo-identity.mjs';
+import { demoPurchasingAccountId, previewSelectedAccountId } from './prototype-demo-identity.mjs';
 import {
   demoPurchaseBudgetPolicy, demoPurchaseNexPerUsdt, demoPurchasePolicy, demoRewardNexUsdtPrice, RANK_RULES,
   rankDevicePolicies, rankPresetTeamMembers, rankSalaryPaidFacts, usesRankPreset,
@@ -313,7 +313,8 @@ function walletForAccount(state,user) {
   const visible=[];
   // balanceAfter reflects posting order, including entries posted in the same millisecond.
   for(const row of movements){
-    if(hidden.has(row.bizNo)||row.wheelOwner&&row.wheelOwner!==user){
+    const otherTradein=row.bizType==='TRADE_IN_PURCHASE'&&user!==undefined&&user!==demoPurchasingAccountId(state);
+    if(otherTradein||hidden.has(row.bizNo)||row.wheelOwner&&row.wheelOwner!==user){
       adjustment[row.asset]=money(adjustment[row.asset]-signed(row));
     }else if(adjustment[row.asset]&&row.balanceAfter!=null){
       const balanceAfter=money(row.balanceAfter+adjustment[row.asset]);

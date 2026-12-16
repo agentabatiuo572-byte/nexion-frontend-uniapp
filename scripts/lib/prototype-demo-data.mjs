@@ -823,8 +823,8 @@ function demoSeedFleet(state,baseDevice,products,capacitySchedule,cap,occupied,r
   }
   return devices;
 }
-export function demoPurchasedOrderDevices(state, orders, products, template) {
-  const devices = [], retired = state.retiredDeviceIds ?? [];
+export function demoPurchasedOrderDevices(state, orders, products, template, retired = state.retiredDeviceIds ?? []) {
+  const devices = [];
   for(const order of orders)if(['activated','inventory'].includes(order.canonicalStatus))for(const [i,line]of order.lineItems.entries())for(let unit=0;unit<line.quantity;unit++){
     const product=products.find(p=>p.id===line.sku),instanceNo=demoOrderDeviceInstance(order.orderNo,i,unit);
     const id = demoOrderDeviceId(state, instanceNo);
@@ -849,12 +849,16 @@ export function demoFleetFacts(url,locale,state,eventOwner) {
   const trialSlotCount=demoTrialSlots(url,locale,state);
   const now=Date.now(),products=demoProducts(state,url.origin);
   state.sampleOrdersAt??=now;
-  const orders=demoScenarioOrders(products,state,now,false);
+  const scenarioOrders=demoScenarioOrders(products,state,now,false);
+  // Another account sees neither the replacement nor the retirement caused by this buyer's wallet payment.
+  const hiddenTrades=eventOwner!==undefined&&eventOwner!==demoPurchasingAccountId(state)
+    ?scenarioOrders.filter(order=>order.orderType==='TRADE_IN'&&order.paymentMethod==='WALLET'):[];
+  const orders=hiddenTrades.length?scenarioOrders.filter(order=>!hiddenTrades.includes(order)):scenarioOrders;
   const seed=reviewFixture(new URL('/api/devices/earnings',url.origin),locale,state,{method:()=>'GET'});
   const template={...seed.devices[0],runtimeStatus:'ONLINE'};
-  const slotCap=6,retired=state.retiredDeviceIds||[];
+  const slotCap=6,retired=(state.retiredDeviceIds??[]).filter(id=>!hiddenTrades.some(order=>order.sourceDeviceId===id));
   // DEMO-ORDER-004 is seeded device 41's own order, also once checkout has adopted it: it never adds a device.
-  const session=demoPurchasedOrderDevices(state,orders.filter(order=>order.orderNo!=='DEMO-ORDER-004'),products,template);
+  const session=demoPurchasedOrderDevices(state,orders.filter(order=>order.orderNo!=='DEMO-ORDER-004'),products,template,retired);
   let reservedSlotCount=demoOrderSlots(orders);
   const seeding=!state.fleetSeed;
   state.fleetSeed??=demoSeedFleet(state,template,products,seed.capacitySchedule,slotCap,trialSlotCount+reservedSlotCount+session.filter(device=>device.activatedAt!==null).length,retired);
@@ -1317,7 +1321,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       ],
     };
     if(!empty){
-      const devices=demoFleetFacts(url,locale,state).devices;
+      const devices=demoFleetFacts(url,locale,state,previewAccountId(state,request.headers?.()??{})).devices;
       const points=demoTeamNetworkMembers(state,now).reduce((sum,member)=>sum+member.monthComputePoints,0);
       overview.doTheMath=previewDoTheMath(devices,products,product=>demoSkuPurchaseRules(state,product,points,now).eligible);
       overview.onGrid={clients:[{id:'demo-grid-1',name:'Demo Studio',model:'SDXL Turbo',city:'Tokyo',gpus:30},{id:'demo-grid-2',name:'Demo Lab',model:'Llama 70B',city:'Singapore',gpus:57}],activeDevices:3206,perSecUsdt:.028};
@@ -1362,7 +1366,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     return {referralCode:'UVELDEMO',rewardEnabled:config.enabled,inviterRewardNex:config.inviterReward.nexAmount,
       invitedCount,pendingCount:state.accountDeletionState==='clear'?0:Math.max(0,invitedCount-rewards.settledCount),...rewards};
   };
-  const auxiliary=auxiliaryDemo(url,locale,state,request,read,walletBills,()=>demoFleetFacts(url,locale,state).devices,referralFacts,networkMembers);if(auxiliary!==undefined)return auxiliary;
+  const fleetDevices=()=>demoFleetFacts(url,locale,state,previewAccountId(state,request.headers?.()??{})).devices;
+  const auxiliary=auxiliaryDemo(url,locale,state,request,read,walletBills,fleetDevices,referralFacts,networkMembers);if(auxiliary!==undefined)return auxiliary;
   const staking=stakingDemo(url,state,request);if(staking!==undefined)return staking;
   const support=supportDemo(url,locale,state,request);if(support!==undefined)return support;
   if(pathname.startsWith('/api/tasks/receipts')&&state.fleetState==='earning-credit'&&!state.fleetSeed)
@@ -2265,7 +2270,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     const notificationRows=()=>{
       if(empty)return [];
       const device=demoFixture(new URL('/api/devices/earnings',url.origin),locale,state,request).devices[0];
-      const orders=demoAccountOrders(url,locale,state,now);
+      const buyer=previewAccountId(state,request.headers?.()??{})===demoPurchasingAccountId(state);
+      const orders=demoAccountOrders(url,locale,state,now).filter(item=>buyer||item.orderType!=='TRADE_IN');
       const order=orders.find(item=>item.orderNo==='DEMO-ORDER-002')??orders.find(item=>item.paymentStatus==='PAID');
       const notices=importantNoticeRows(state,previewAccountId(state,request.headers?.()??{}));
       return demoNotifications(locale,state,now,device,order,demoCreditedDeposit(state),notices);
