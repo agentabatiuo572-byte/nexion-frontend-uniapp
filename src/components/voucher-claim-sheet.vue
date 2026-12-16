@@ -112,6 +112,14 @@ const vouchers = computed<VoucherDef[]>(() => {
   );
 });
 
+// A background catalogue read can remove the last offer without any click in this sheet.
+watch([() => sheet.open, claimReadStatus, vouchers], ([open, status, offers]) => {
+  if (!remoteApiEnabled || !open || offers.length || status !== "ready") return;
+  hide();
+  // A claim's own read-back has its own receipt/refusal feedback.
+  if (voucher.claimingVoucherId === null && !voucher.needsClaimRead) toast.error(t.value.voucher.claimUnavailable);
+});
+
 const dismissLabel = computed(() => vouchers.value.length > 0 && vouchers.value.every(v => voucher.isClaimed(v.id))
   ? t.value.voucher.closeAria : t.value.voucher.dismissCta);
 
