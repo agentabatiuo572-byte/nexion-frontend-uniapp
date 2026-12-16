@@ -152,7 +152,9 @@ export function auxiliaryDemo(url,locale,state,request,read,walletBills,fleetDev
   if(p==='/api/tasks/assignments'||p==='/api/tasks/v2/assignments') {
     const devices=fleetDevices();
     const v2=p.includes('/v2/');
-    const v3=demoHasLongTasks(state);
+    const phone=device=>['PHONE','MOBILE'].includes(device.deviceType);
+    const longTasks=demoHasLongTasks(state);
+    const v3=longTasks||(state.computeState==='cycles'&&devices.some(phone));
     if(v2&&(v3||!devices.some(device=>device.activatedAt!==null)))
       throw Object.assign(new Error('COMPUTE_V2_NOT_AVAILABLE'),{status:404});
     let settledTasks=demoSettledTasks(state,state.previewFactsAt??now);
@@ -177,9 +179,11 @@ export function auxiliaryDemo(url,locale,state,request,read,walletBills,fleetDev
       const elapsed=completed?sample.durationSec:cancelled?(sample.actualDurationSec??300)
         :Math.max(0,Math.min(sample.durationSec,Math.floor((now-Date.parse(startedAt))/1000)));
       const simulation=cancelled&&sample.simulation?{...sample.simulation,rewardAmount:'0.000000'}:sample.simulation;
+      // A V3 assignment may still carry an existing V2 task on a different device.
+      const v3Task=longTasks||(v3&&simulation);
       return {...proof,serverCanonical:true,
-        ...((v2||v3)&&{protocolVersion:v3?3:2,queuedAt:v3?(sample.queuedAt??startedAt):null,
-          actualDurationSec:v3?elapsed:null,pausedAt:null,pausedSeconds:0,configVersion:v3?sample.configVersion:null,
+        ...((v2||v3)&&{protocolVersion:v3Task?3:2,queuedAt:v3Task?(sample.queuedAt??startedAt):null,
+          actualDurationSec:v3Task?elapsed:null,pausedAt:null,pausedSeconds:0,configVersion:v3Task?sample.configVersion:null,
           settlementStatus:completed?'POSTED':'NONE',settlementBatchNo:completed?sample.batchNo:null,
           settledAt:completed?new Date(sample.postedAt).toISOString():null}),
         taskNo:sample.taskNo,deviceId:sample.deviceId,taskId:'demo-'+sample.taskClass.toLowerCase(),
@@ -191,6 +195,24 @@ export function auxiliaryDemo(url,locale,state,request,read,walletBills,fleetDev
     };
     const currentSample=settlement?{...settlement,taskNo:'DEMO-TASK-4',durationSec:600}:null;
     const assignment=device=>{
+      if(v3&&phone(device)){
+        const {id,instanceNo,deviceType}=device;
+        const row={deviceId:id,instanceNo,deviceType,lockUntil:null,currentTask:null,recentTasks:[],phoneValidUntil:null};
+        if(device.activatedAt==null||state.stoppedDevices?.includes(id))return {...row,simulationState:'STOPPED'};
+        const snapshot=state.computeTaskSnapshots?.[id],first=state.computeCycleStarts?.[id];
+        if(state.computeState!=='cycles'||snapshot?.device?.id!==id||snapshot.device.instanceNo!==instanceNo
+          ||snapshot.device.deviceType!==deviceType||first==null||first>now||state.computeAnchor==null)
+          return {...row,simulationState:'WAITING_CONFIG'};
+        // The last phone check-in, not an assignment read or the next task, owns the one-hour lease.
+        const phoneValidUntil=state.computeAnchor+3_600_000;
+        if(now>=phoneValidUntil)return {...row,phoneValidUntil,simulationState:'EXPIRED'};
+        const start=first+Math.floor((now-first)/60_000)*60_000;
+        const currentTask=task({taskNo:'DEMO-TASK-'+id+'-'+start,deviceId:id,taskClass:'IG',taskName:deviceType+' task cycle',
+          client:'UVEL',model:'',configVersion:'compute-demo-3',durationSec:60,startedAt:new Date(start).toISOString(),
+          amount:Number(snapshot.amount),simulation:{executionMode:'SIMULATED',proofKind:'TASK_RECEIPT',
+            modelExecuted:false,rewardAsset:'USDT',rewardAmount:snapshot.amount}},'RUNNING');
+        return {...row,phoneValidUntil,simulationState:'RUNNING',currentTask};
+      }
       const hasSample=device.id===currentSample?.deviceId;
       const sample=hasSample?running:null;
       const completed=settledTasks.filter(job=>job.deviceId===device.id&&state.slotReplacementTasks?.[job.taskNo]);

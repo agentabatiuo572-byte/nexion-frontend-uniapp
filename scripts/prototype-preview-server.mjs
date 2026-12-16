@@ -37,6 +37,9 @@ const meEntryDots=createMeEntryDotsFixture(state);
 // An optional local handoff preserves demo conversations across a preview rebuild.
 if(process.env.DEMO_STATE_FILE){
   const saved=JSON.parse(await readFile(process.env.DEMO_STATE_FILE,'utf8')).state;
+  const phones=(saved.fleetSeed??[]).filter(device=>['PHONE','MOBILE'].includes(device.deviceType)
+    &&({...device,...saved.deviceActivations?.[device.id]}).activatedAt!=null&&!saved.stoppedDevices?.includes(device.id));
+  if(phones.length>1)throw new Error('PREVIEW_MULTIPLE_ACTIVE_PHONES');
   Object.assign(state,saved,{walletLegacySeed:saved.walletLegacySeed??!saved.walletMovements});
   // Legacy snapshots put unscoped trade-in receipts in the general promotion command table.
   for(const [key,entry] of Object.entries(state.commands??{}))if(entry.operation==='tradeinSubmit')delete state.commands[key];

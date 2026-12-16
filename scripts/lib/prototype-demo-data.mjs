@@ -916,6 +916,12 @@ export function demoFleetFacts(url,locale,state,eventOwner) {
     :null;
   const devices=roster.map(seedDevice=>{
     const product=previewDeviceProduct(products,seedDevice.productCode);
+    // Imported phones are owned hardware, not catalogue SKUs. Their saved earnings already reflect capacity.
+    if(!product&&['PHONE','MOBILE'].includes(seedDevice.deviceType)){
+      const phone={...seedDevice,...state.deviceActivations?.[seedDevice.id]};
+      if(state.stoppedDevices?.includes(phone.id))Object.assign(phone,{status:'INACTIVE',activatedAt:null,runtimeStatus:'OFFLINE'});
+      return {...phone,...previewCapacity(phone,seed.capacitySchedule,now)};
+    }
     const share=product.productType==='SHARE'
       ? {deviceType:'SHARE',gpuModel:product.gpu,vramTotalGb:0,basePowerW:0} : {};
     const device={...seedDevice,...state.deviceActivations?.[seedDevice.id],...share};
