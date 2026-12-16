@@ -12,18 +12,12 @@
     <view v-if="successVisible" class="rs-wrap" :class="{ 'rs-wrap--gift': giftState !== 'none' }">
       <view class="rs-main">
         <view class="rs-content">
-          <view class="rs-badge">
-            <view class="rs-badge__in">
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--v5-on-brand)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6 9 17l-5-5" /></svg>
-            </view>
-          </view>
+          <!-- The result head is the shared NxResultHead (03 §3.6.1): 56px success circle, title, one line. The page focuses its title. -->
           <!-- #ifdef H5 -->
-          <text class="rs-title" role="heading" aria-level="1" tabindex="-1">{{ downloadOnly ? t.register.doneOfficialDownloadLink : t.register.doneTitle }}</text>
-          <text class="rs-sub">{{ downloadOnly ? t.myDevices.phoneActivationAppOnlyBody : subLine }}</text>
+          <NxResultHead class="rs-head" tone="success" :live="false" :title="downloadOnly ? t.register.doneOfficialDownloadLink : t.register.doneTitle" :description="downloadOnly ? t.myDevices.phoneActivationAppOnlyBody : subLine" />
           <!-- #endif -->
           <!-- #ifndef H5 -->
-          <text class="rs-title" role="heading" aria-level="1" tabindex="-1">{{ t.register.doneTitle }}</text>
-          <text class="rs-sub">{{ subLine }}</text>
+          <NxResultHead class="rs-head" tone="success" :live="false" :title="t.register.doneTitle" :description="subLine" />
           <!-- #endif -->
 
           <!-- 礼包确认(giftRoute 两态;无礼包注册则整块省略) -->
@@ -89,18 +83,9 @@
       </view>
       <!-- #endif -->
 
+      <!-- The page's one action is the shared primary button (03 §3.1) in the bare login-entry footer. -->
       <view class="rs-footer">
-        <view
-          class="rs-cta rs-continue active-press"
-          data-system-chrome-primary
-          role="button"
-          tabindex="0"
-          @click="continueWeb"
-          @keydown.enter.prevent="continueWeb"
-          @keydown.space.prevent="continueWeb"
-        >
-          <text class="rs-cta__t">{{ t.register.doneContinue }}</text>
-        </view>
+        <NxButton class="rs-continue" variant="primary" data-system-chrome-primary :label="t.register.doneContinue" @click="continueWeb" />
       </view>
     </view>
     <view v-else class="rs-pending" role="status" aria-live="polite"><text>…</text></view>
@@ -109,7 +94,9 @@
 </template>
 
 <script setup lang="ts">
+import NxButton from "@/components/ui/nx-button.vue";
 import NxIcon from "@/components/ui/nx-icon.vue";
+import NxResultHead from "@/components/ui/nx-result-head.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { formatWalletBillAmount } from "@/lib/wallet-bill-display";
@@ -259,7 +246,12 @@ let sessionGateTimer: ReturnType<typeof setTimeout> | undefined;
 let sessionGateAttempts = 0;
 function focusSuccessTitle() {
   // #ifdef H5
-  void nextTick(() => document.querySelector<HTMLElement>(".rs-title")?.focus());
+  // NxResultHead's title is not in the tab order: it takes focus only programmatically (tabindex -1).
+  void nextTick(() => {
+    const title = document.querySelector<HTMLElement>(".rs-head .nx-result-head__title");
+    title?.setAttribute("tabindex", "-1");
+    title?.focus();
+  });
   // #endif
 }
 function checkSuccessSession() {
@@ -327,11 +319,8 @@ onBackPress((event) => {
 .rs-wrap { position: relative; display: flex; flex-direction: column; min-height: 100%; padding: 0 24px calc(env(safe-area-inset-bottom, 0px) + 114px); box-sizing: border-box; text-align: center; }
 .rs-main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px 0 20px; box-sizing: border-box; }
 .rs-content { width: 100%; }
-.rs-badge { width: 74px; height: 74px; border-radius: 9999px; margin: 0 auto; background: color-mix(in srgb, var(--v5-brand) 16%, transparent); display: flex; align-items: center; justify-content: center; }
-.rs-badge__in { width: 52px; height: 52px; border-radius: 9999px; background: var(--v5-brand); display: flex; align-items: center; justify-content: center; }
-.rs-title { display: block; margin-top: 16px; font-family: var(--font-v5); font-size: 20px; font-weight: 600; letter-spacing: -0.02em; color: var(--v5-ink); }
-.rs-title:focus { outline: none; }
-.rs-sub { display: block; margin-top: 6px; font-size: 12px; color: var(--v5-ink-2); line-height: 1.5; text-wrap: pretty; }
+.rs-head { padding-top: 0; }
+.rs-head :deep(.nx-result-head__title:focus) { outline: none; }
 .rs-gift { margin-top: 18px; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); padding: var(--ui-space-inset); }
 .rs-gift__cap { display: block; font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-chip-lh) var(--font-v5); letter-spacing: 0.04em; color: var(--v5-ink-3); }
 .rs-gift__amt { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 0 6px; margin-top: 8px; }
@@ -355,16 +344,11 @@ onBackPress((event) => {
 .rs-h5-download__action--disabled { color: var(--v5-ink-3); background: var(--v5-surface); }
 .rs-h5-download__action-text, .rs-h5-download__pending { font-size: 12px; font-weight: 500; }
 .rs-h5-download__arrow { font-size: var(--ui-type-list-subtitle); line-height: 1; }
-.rs-footer { position: fixed; z-index: 3; right: 24px; bottom: 0; left: 24px; padding-top: 12px; padding-bottom: var(--nx-overlay-safe-bottom); background: var(--v5-bg); }
-.rs-cta { min-height: 52px; border-radius: 9999px; background: var(--v5-brand); display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 0 24px color-mix(in srgb, var(--v5-brand) 30%, transparent); }
-.rs-cta__t { font-size: var(--ui-type-button); font-weight: 500; color: var(--v5-on-brand); }
+.rs-footer { position: fixed; z-index: 3; right: 24px; bottom: 0; left: 24px; display: flex; padding-top: 12px; padding-bottom: var(--nx-overlay-safe-bottom); background: var(--v5-bg); }
+.rs-footer > .rs-continue { flex: 1; }
 .active-press:active { transform: scale(0.985); opacity: 0.9; }
 
 @media (max-height: 720px) {
-  .rs-badge { width: 56px; height: 56px; }
-  .rs-badge__in { width: 40px; height: 40px; }
-  .rs-title { margin-top: 8px; }
-  .rs-sub { margin-top: 3px; }
   .rs-gift { margin-top: 10px; padding: 10px 12px; }
   .rs-gift__amt { margin-top: 6px; }
   .rs-gift__lead { font-size: 26px; }
