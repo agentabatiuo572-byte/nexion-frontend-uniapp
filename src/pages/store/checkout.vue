@@ -3528,7 +3528,8 @@ async function onConfirmPay() {
       if (!conversion.ok || !conversion.orderNo) {
         if (conversion.reason === "refusal-readback") return;
         if (conversion.eligibilityRefusal) {
-          leaveTrialReview(trialRefusalCopy(conversion.eligibilityRefusal, locale.code));
+          leaveTrialReview(trialRefusalCopy(conversion.eligibilityRefusal, locale.code), undefined,
+            claimNo ? { scope: confirmationScope, claimNo } : undefined);
           return;
         }
         if (conversion.reason === "insufficient-funds") {
@@ -5199,7 +5200,8 @@ watch(() => freeTrial.deniedLegacyConversion, result => {
   if (!owned && (legacyTrialResultOwner.value || !trialRoute.value || freeTrial.displayState?.claimNo !== result.claimNo)) return;
   const key = trialRefusalResultKey(result.claimNo, result.key);
   const message = trialRefusalCopy(result.reason, locale.code);
-  if (owned && isLegacyTrialEligibilityRefusal(result.reason)) leaveTrialReview(message, key);
+  if (owned && isLegacyTrialEligibilityRefusal(result.reason))
+    leaveTrialReview(message, key, { scope: captureCheckoutRoute(), claimNo: result.claimNo });
   else if (trialResults.consume(key, true)) toast.warn(message);
   if (owned) legacyTrialResultOwner.value = null;
 });
