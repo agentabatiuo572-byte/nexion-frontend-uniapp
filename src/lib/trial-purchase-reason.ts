@@ -7,8 +7,9 @@ export function trialDeviceNeedsReselection(reason?: string): boolean {
   return TRIAL_DEVICE_RESELECTION_CODES.some(code => code === reason);
 }
 
-export function trialQualificationRefused(reason?: string): boolean {
+export function trialPurchaseLimitRefused(reason?: string): boolean {
   return reason !== undefined && [
+    "PRODUCT_OUT_OF_STOCK", "TRIAL_PRODUCT_STOCK_CONFLICT",
     "PURCHASE_GATE_NOT_MET", "PURCHASE_GATE_SOLD_OUT", "PURCHASE_GATE_INVALID",
     "ORDER_MONTHLY_QUOTA_REQUIREMENTS_NOT_MET", "ORDER_MONTHLY_QUOTA_EXHAUSTED", "ORDER_MONTHLY_QUOTA_PAUSED",
   ].includes(reason);

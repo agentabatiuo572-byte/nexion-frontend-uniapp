@@ -504,7 +504,7 @@ import { discoverOrderPayment, purchaseWalletBalanceKnown, hasTradeinPurchaseInt
 import { paidOrderReceipt } from "@/api/order-api";
 import { isCanonicalPaidOrder } from "@/api/order-readback";
 import { parseTrialConvertReceipt, trialPriceChanged as trialPriceRefused, type TrialAuthorityState, type TrialConversionQuote, type TrialOriginalPurchase, type TrialPurchaseOption } from "@/api/trial-api";
-import { trialDeviceNeedsReselection, trialPurchaseReasonMessage, trialQualificationRefused } from "@/lib/trial-purchase-reason";
+import { trialDeviceNeedsReselection, trialPurchaseReasonMessage, trialPurchaseLimitRefused } from "@/lib/trial-purchase-reason";
 import { paymentAccessReady, paymentReadFailure, usePaymentPassword, walletPaymentAccess, type PaymentAccess } from "@/store/payment-password";
 import type { PurchasePaymentIntent } from "@/api/purchase-payment-api";
 import { formatTrialDiscountCap, hasTrialDiscountTerms, trialDiscountDisplay, trialDiscountTerms } from "@/lib/trial-discount-display";
@@ -1506,7 +1506,7 @@ async function recoverRoutedTrialPurchase(scope: CheckoutRouteScope, state: Tria
   if (result.legacyRefusal || !trialsCanConvert(state.status)) {
     return leaveTrialReview(trialRefusalCopy(result.refusal.reasonCode, locale.code), trialRefusalResultKey(claimNo, key));
   }
-  if (trialQualificationRefused(result.refusal.reasonCode)) {
+  if (trialPurchaseLimitRefused(result.refusal.reasonCode)) {
     trialOptions.bindClaim(claimNo);
     return reselectTrialDevice(scope, { claimNo, reason: result.refusal.reasonCode, resultKey: trialRefusalResultKey(claimNo, key) });
   }
@@ -1616,6 +1616,10 @@ async function refreshMultiTrialReview(scope: CheckoutRouteScope, quiet = false,
     if (!option?.canBuy || !option.quote) {
       const reason = option?.reasonCode;
       const reselect = !option || trialDeviceNeedsReselection(reason);
+      if (reason && trialPurchaseLimitRefused(reason)) {
+        reselectTrialDevice(scope, { claimNo: state.claimNo, reason, resultKey: refusalResultKey });
+        return true;
+      }
       if (reselect) trialOptions.invalidateSelection(scope.productNo);
       leaveTrialReview(reselect ? trialDetailCopy.value.deviceGone : trialRefusalCopy(reason), refusalResultKey);
       return true;
@@ -3130,7 +3134,7 @@ function applyTrialCheckoutOutcome(scope: CheckoutRouteScope, reviewAlreadyRead 
     if (reselectTrialDevice(scope)) trialResults.consume(resultKey, true);
     return;
   }
-  if (trialQualificationRefused(reasonCode)) {
+  if (trialPurchaseLimitRefused(reasonCode)) {
     reselectTrialDevice(scope, { claimNo: state.claimNo, reason: reasonCode, resultKey });
     return;
   }
@@ -3156,7 +3160,7 @@ function applyTrialCheckoutOutcome(scope: CheckoutRouteScope, reviewAlreadyRead 
   trialResults.consume(resultKey, true);
 }
 
-function reselectTrialDevice(scope: CheckoutRouteScope, qualification?: { claimNo: string; reason: string; resultKey: string }) {
+function reselectTrialDevice(scope: CheckoutRouteScope, qualification?: { claimNo: string; reason: string; resultKey?: string }) {
   if (trialOptions.claimNo === trialCheckout.authority?.claimNo) trialOptions.invalidateSelection(scope.productNo);
   return qualification
     ? leaveTrialReview(trialRefusalCopy(qualification.reason, locale.code), qualification.resultKey, { scope, claimNo: qualification.claimNo })

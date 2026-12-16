@@ -315,7 +315,7 @@ import { originalPurchaseReadDenied, recoverOriginalPurchaseRead, resumeTrialPur
 import TrialDevicePicker from "@/components/trial/trial-device-picker.vue";
 import TrialOriginalPurchaseCard from "@/components/trial/trial-original-purchase-card.vue";
 import { productDailyEstimateRange } from "@/lib/product-estimates";
-import { trialDeviceNeedsReselection, trialPurchaseReasonMessage, trialQualificationRefused } from "@/lib/trial-purchase-reason";
+import { trialDeviceNeedsReselection, trialPurchaseReasonMessage, trialPurchaseLimitRefused } from "@/lib/trial-purchase-reason";
 import { trialDiscountDisplay, trialDiscountTerms } from "@/lib/trial-discount-display";
 
 const t = useT();
@@ -790,7 +790,7 @@ watch(() => hasScopedOptions.value ? trialOptions.current.invalidatedProductNo :
     const reason = outcome.refusal.reasonCode;
     const optionReason = trialOptions.current.options.find(option => option.productNo === invalidated)?.reasonCode;
     if ((reason === optionReason || reason === "TRIAL_PRODUCT_NOT_AVAILABLE" || trialDeviceNeedsReselection(reason)
-        || trialQualificationRefused(reason))
+        || trialPurchaseLimitRefused(reason))
         && trialResults.takeAnnouncedRefusal(trialRefusalResultKey(outcome.claimNo, outcome.submissionNo))) return;
   }
   toast.warn(detail.value.deviceGone);
@@ -857,7 +857,7 @@ watch([pageVisible, displayState, () => freeTrial.confirmedLegacyConversion, () 
     if (trialResults.wasDelivered(key)) return;
     handledRefusal = outcome.submissionNo;
     const reason = outcome.refusal.reasonCode;
-    const qualificationRefused = trialQualificationRefused(reason);
+    const qualificationRefused = trialPurchaseLimitRefused(reason);
     if (trialDeviceNeedsReselection(reason) || qualificationRefused) {
       if (trialOptions.claimNo === state.claimNo) trialOptions.invalidateSelection(outcome.productNo);
       toast.warn(qualificationRefused ? trialRefusalCopy(reason) : detail.value.deviceGone);
