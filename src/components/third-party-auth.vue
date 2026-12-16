@@ -57,7 +57,7 @@ import AuthProviderGrid from "@/components/auth-provider-grid.vue";
 import ServerCaptchaSlider from "@/components/server-captcha-slider.vue";
 import { useT } from "@/i18n/use-t";
 import { apiClient, authApi, sessionVault } from "@/api/runtime";
-import { registrationSponsorRejection, type RegistrationSponsorRejection } from "@/api/auth-api";
+import { isSettledRegistrationConflict, registrationSponsorRejection, type RegistrationSponsorRejection } from "@/api/auth-api";
 import { createOAuthProviderApi, type OAuthFlow, type ThirdPartyProvider } from "@/api/oauth-provider-api";
 import { completeSignIn } from "@/auth/complete-sign-in";
 import { stageRemoteRegistrationReceipt } from "@/auth/remote-registration-receipt";
@@ -368,9 +368,13 @@ async function complete(captchaTicket?: string) {
       } else if (cause instanceof ApiError && ["USER_CAPTCHA_REQUIRED", "USER_CAPTCHA_TICKET_INVALID"].includes(cause.message)) showCaptcha.value = true;
       else if (props.intent !== "LOGIN" && cause instanceof ApiError && cause.message === "OAUTH_LOGIN_EXPIRED") {
         cancel(); toast.error(errorMessage(cause));
+      } else if (props.intent !== "LOGIN" && cause instanceof ApiError && cause.message === "OAUTH_FLOW_EXPIRED") {
+        // The authorization flow itself expired; the same panel cannot finish it, so start again.
+        cancel(); toast.error(t.value.thirdParty.expired);
       } else if (!sponsorRefused(cause)) {
         // A settled refusal of this login ends the flow and stays on the page; a server or network failure keeps it for a retry.
-        if (props.intent === "LOGIN" && cause instanceof ApiError && !isAmbiguousOutcome(cause)) {
+        // Named registration 409s are refused before any account or session exists (auth-api), unlike other 409s.
+        if (props.intent === "LOGIN" && cause instanceof ApiError && (!isAmbiguousOutcome(cause) || isSettledRegistrationConflict(cause))) {
           closeOwnedFlow();
           message.value = errorMessage(cause);
         } else toast.error(errorMessage(cause));

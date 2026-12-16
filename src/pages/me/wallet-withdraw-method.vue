@@ -204,7 +204,9 @@ function openUsdt() {
 }
 function openBank() {
   pending.value = readWithdrawAttempt(app.accountKey);
-  if (canOpenBank.value) navTo("/pages/me/wallet-withdraw-bank");
+  if (!canOpenBank.value) return;
+  rememberReturnFocus();
+  navTo("/pages/me/wallet-withdraw-bank");
 }
 </script>
 
