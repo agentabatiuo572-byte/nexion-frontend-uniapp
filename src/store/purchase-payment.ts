@@ -115,6 +115,7 @@ function paymentRefusalNotice(cause: ApiError, kind: PurchaseKind): DefinitePaym
       case 'PURCHASE_GATE_BLOCKED':
       case 'PURCHASE_GATE_NOT_MET': return kind === 'ORDER_PAY' ? 'rejectGateConditionsUnmet' : undefined;
       case 'PURCHASE_GATE_SOLD_OUT': return kind === 'ORDER_PAY' ? 'rejectQuotaSoldOut' : undefined;
+      case 'TRADEIN_TARGET_OUT_OF_STOCK': return kind === 'TRADE_IN' ? 'rejectQuotaSoldOut' : undefined;
       case 'PURCHASE_GATE_INVALID': return kind === 'ORDER_PAY' ? 'rejectPurchaseSetup' : undefined;
       case 'TRIAL_KILL_SWITCH_DISABLED': return kind === 'TRIAL_CONVERT' ? 'trialConversionClosed' : undefined;
       case 'TRIAL_NOT_CONVERTIBLE': return kind === 'TRIAL_CONVERT' ? 'trialNotConvertible' : undefined;
@@ -1257,7 +1258,8 @@ function finishBankCreateRefusal(pending: PendingExternal, accountKey: string) {
 
 function usdtNetworkPaused(error: unknown, method: PurchaseMethod) {
   return (method === 'CREGIS_USDT_ERC20' || method === 'CREGIS_USDT_BSC' || method === 'CREGIS_USDT_TRC20')
-    && (isApiRefusal(error, 409, 'CREGIS_DIRECT_PAYMENT_PAUSED') || isApiRefusal(error, 503, 'CREGIS_DIRECT_PAYMENT_UNAVAILABLE'));
+    && (isApiRefusal(error, 409, 'CREGIS_DIRECT_PAYMENT_PAUSED') || isApiRefusal(error, 503, 'CREGIS_DIRECT_PAYMENT_UNAVAILABLE')
+      || isApiRefusal(error, 503, 'CREGIS_DIRECT_PAYMENT_ASSET_UNAVAILABLE'));
 }
 
 function channelUnavailable(error: unknown, method: PurchaseMethod) {
