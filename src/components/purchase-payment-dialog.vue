@@ -84,7 +84,7 @@
           <view class="pp-tabs" role="radiogroup" :aria-label="copy.networkLabel" @keydown.right.prevent="moveFocus(1, true)" @keydown.down.prevent="moveFocus(1, true)" @keydown.left.prevent="moveFocus(-1, true)" @keydown.up.prevent="moveFocus(-1, true)">
             <view v-for="tab in networks" :key="tab.id" class="pp-tab" :class="{ on: selectedNetwork === tab.id }" role="radio" :tabindex="networkTabStop === tab.id ? 0 : -1"
               :aria-disabled="!selectableNetworks.includes(tab.id)" :aria-checked="selectedNetwork === tab.id"
-              :aria-describedby="!selectableNetworks.includes(tab.id) && networkStepWhy ? 'pp-net-denied' : undefined" @click="pickNetwork(tab.id)" @keydown.enter.prevent="pickNetwork(tab.id)">
+              :aria-describedby="!selectableNetworks.includes(tab.id) && networkStepWhy ? 'pp-net-denied' : undefined" @click="pickNetwork(tab.id)" @keydown.enter.prevent="pickNetwork(tab.id)" @keydown.space.prevent="pickNetwork(tab.id)">
               <view class="pp-opt__tx"><text class="pp-tab__a">{{ tab.title }}</text><text class="pp-tab__b">{{ tab.chain }}</text></view><view class="pp-radio" aria-hidden="true" />
             </view>
           </view>
