@@ -29,13 +29,24 @@ import { applyDemoOrderTopupEvent, applyDemoOrderTopupScene, demoOrderTopupRespo
 import { demoTradeinRecovery, tradeinRecoveryStates } from './lib/prototype-demo-tradein-recovery.mjs';
 import { demoRankSalaryCommand, isRankSalaryCommand } from './lib/prototype-demo-rank-salary.mjs';
 import { createTrialLifecyclePreview } from './lib/trial-lifecycle-preview-fixture.mjs';
+import { launchExchange } from './lib/prototype-demo-launch-exchange.mjs';
 const root=path.resolve(process.env.DEMO_BUILD_ROOT||path.join(import.meta.dirname,'../dist/build/h5'));
 const port=Number(process.env.DEMO_PORT||5190);
 const state=structuredClone(demoDefaults),routes=[],init=[];
-// An optional local handoff preserves demo conversations across a preview rebuild.
-if(process.env.DEMO_STATE_FILE){
+// A first-install API instance accepts case inputs only, never a demo wallet, purchase history or UI settings.
+const launchMode=process.env.DEMO_LAUNCH_API;
+if(launchMode==='1'||launchMode==='chains-open'){
+  Object.assign(state,{launchPreview:true,interfaceLanguagesState:'default',inviteCodeRequiredState:'on',
+    genesisShowcaseState:'hidden',withdrawNetworksState:'bep20',paymentState:launchMode==='chains-open'?'waiting':'usdt-off'});
+  if(process.env.DEMO_STATE_FILE){
+    const sample=JSON.parse(await readFile(process.env.DEMO_STATE_FILE,'utf8')).state;
+    for(const key of ['launchExchangeEnabled','launchPlatformUsedUsdt','accountCreatedAt','withdrawAddressReputation'])
+      if(Object.hasOwn(sample,key))state[key]=sample[key];
+  }
+}else if(process.env.DEMO_STATE_FILE){
   const saved=JSON.parse(await readFile(process.env.DEMO_STATE_FILE,'utf8')).state;
   Object.assign(state,saved,{walletLegacySeed:saved.walletLegacySeed??!saved.walletMovements});
+  delete state.launchPreview;
   // Legacy snapshots put unscoped trade-in receipts in the general promotion command table.
   for(const [key,entry] of Object.entries(state.commands??{}))if(entry.operation==='tradeinSubmit')delete state.commands[key];
   restoreSupportConversationNumbers(state);
@@ -51,7 +62,7 @@ const meEntryDots=createMeEntryDotsFixture(state);
 const startedAt=Date.now();
 normalizeDemoLongContent(state);
 const unreservedBankQuote=removeUnreservedLongBankOrder(state);
-if(process.env.DEMO_STATE_FILE){
+if(process.env.DEMO_STATE_FILE&&!state.launchPreview){
   restoreDemoWithdrawalOrders(state);
   restoreDemoBankWithdrawals(state,startedAt);
   initializeDemoH4State(state,startedAt);
@@ -70,7 +81,7 @@ else if(state.withdrawLimitState==='used')state.withdrawLimitCreatedAt??=started
 initializeDemoWalletHistory(state,state.previewFactsAt);
 seedDemoDayOneClaim(state,previewSelectedAccountId(state),startedAt);
 seedLongBankOrder(state,startedAt,unreservedBankQuote);
-let locale='zh';
+let locale=state.launchPreview?'en':'zh';
 demoFleetFacts(new URL('http://127.0.0.1:'+port),locale,state);
 // Wallet trade-ins and PIN verification stay together even when order checkout is disabled.
 // Continue from an imported epoch, so the first scenario change never reuses it.
@@ -220,6 +231,8 @@ const server=http.createServer(async(req,res)=>{
   try {
     const url=new URL(req.url,'http://127.0.0.1:'+server.address().port);
     res.setHeader('Cache-Control','no-store');
+    if(state.launchPreview&&!url.pathname.startsWith('/api/')&&!['/auth/users/login','/auth/users/logout','/auth/users/refresh'].includes(url.pathname))
+      return sendJson(res,{code:404,message:'API_ONLY',data:null},404);
     if(req.method==='GET'&&url.pathname.startsWith(previewPurchaseCashier.pathname)){
       const intentNo=url.pathname.slice(previewPurchaseCashier.pathname.length);
       if(!/^PPI-PREVIEW-\d+$/.test(intentNo)){res.writeHead(404);return res.end();}
@@ -593,7 +606,8 @@ const server=http.createServer(async(req,res)=>{
     if(/^\/(api|auth)\//.test(url.pathname)) {
       const page=req.headers['x-preview-scenario'];
       if(page&&page!==scenarioId())return refuseStale();
-      if(['/api/app/trade-in/quote','/api/app/trade-in/eligibility','/api/app/trade-in/capacity-quote'].includes(url.pathname)){
+      if(['/api/app/trade-in/quote','/api/app/trade-in/eligibility','/api/app/trade-in/capacity-quote'].includes(url.pathname)
+        ||state.launchPreview&&(url.pathname.startsWith('/api/withdrawals')||url.pathname==='/api/payout-addresses')){
         const buyer=previewAccountId(state,req.headers);
         if(!buyer)return sendJson(res,{code:401,message:'AUTH_REQUIRED',data:null},401);
         if(buyer!==demoPurchasingAccountId(state))return sendJson(res,{code:403,message:'PREVIEW_PURCHASE_ACCOUNT_REQUIRED',data:null},403);
@@ -632,6 +646,12 @@ const server=http.createServer(async(req,res)=>{
         for await(const chunk of req) { /* Drain the command body before checking scenario ownership. */ }
         if(staleWrite())return refuseStale();
         const data=meEntryDots.cancelOrder(previewAccountId(state,req.headers),req.headers['idempotency-key']);
+        return sendJson(res,{code:0,message:'OK',data});
+      }
+      if(state.launchPreview&&['/api/config/exchange/caps','/api/exchange','/api/exchange/recovery'].includes(url.pathname)){
+        const accountId=previewAccountId(state,req.headers);
+        let raw='';for await(const chunk of req)raw+=chunk;
+        const data=launchExchange(url,state,{method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>raw?JSON.parse(raw):{}},accountId);
         return sendJson(res,{code:0,message:'OK',data});
       }
       if(walletFlow.handlesWallet(url.pathname)||checkoutFlow?.handles(url.pathname)
