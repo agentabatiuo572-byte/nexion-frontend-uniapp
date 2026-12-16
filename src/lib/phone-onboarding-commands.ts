@@ -11,6 +11,7 @@ const MIN_READ_INTERVAL_MS = 5_000;
 export interface PhoneCommandScope {
   accountKey: string;
   deviceId: string;
+  recalibrate?: boolean;
 }
 
 type PhoneCommandPayload = {
@@ -37,6 +38,7 @@ function parseCommand<K extends CommandKind>(scope: PhoneCommandScope, kind: K, 
   let value: unknown;
   try { value = JSON.parse(raw ?? ""); } catch { /* Invalid data must not authorize a new write. */ }
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(key) || !object(value)
+      || (value.recalibrate !== undefined && typeof value.recalibrate !== "boolean")
       || !Number.isSafeInteger(value.revision) || Number(value.revision) < 0) throw new Error("PHONE_COMMAND_STORAGE_INVALID");
   if (kind === "activate" && (!object(value.versions)
       || !validVersion(value.versions.expectedBindingVersion) || !validVersion(value.versions.expectedPolicyVersion)
@@ -46,7 +48,7 @@ function parseCommand<K extends CommandKind>(scope: PhoneCommandScope, kind: K, 
   if (kind === "calibrate" && (typeof value.hadResult !== "boolean" || !object(value.signals)))
     throw new Error("PHONE_COMMAND_STORAGE_INVALID");
   if (kind === "defer" && typeof value.initialOnly !== "boolean") throw new Error("PHONE_COMMAND_STORAGE_INVALID");
-  return { ...value, ...scope, revision: Number(value.revision), idempotencyKey: key } as unknown as PhoneCommand<K>;
+  return { ...value, accountKey: scope.accountKey, deviceId: scope.deviceId, revision: Number(value.revision), idempotencyKey: key } as unknown as PhoneCommand<K>;
 }
 
 export function readPhoneCommand<K extends CommandKind>(scope: PhoneCommandScope, kind: K): PhoneCommand<K> | null {
@@ -57,7 +59,7 @@ export function readPhoneCommand<K extends CommandKind>(scope: PhoneCommandScope
 }
 
 export function beginPhoneCommand<K extends CommandKind>(scope: PhoneCommandScope, kind: K, payload: PhoneCommandPayload[K]) {
-  const command = acquireAccountCommand(TABLE, scope.accountKey, storageIntent(scope, kind), `onboarding:${kind}`, JSON.stringify(payload));
+  const command = acquireAccountCommand(TABLE, scope.accountKey, storageIntent(scope, kind), `onboarding:${kind}`, JSON.stringify({ ...payload, recalibrate: scope.recalibrate }));
   return { value: parseCommand(scope, kind, command.key, command.payload), reused: command.reused };
 }
 

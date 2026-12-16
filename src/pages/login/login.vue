@@ -435,13 +435,16 @@ const primaryText = computed(() => {
   if (step.value === 2) return t.value.login.verify;
   return t.value.login.finishReset;
 });
+const waitingToResend = computed(() => step.value === 1 && mode.value !== "password" && !otpRequestId.value && resendLeft.value > 0);
 const canPrimary = computed(() => {
+  if (waitingToResend.value) return false;
   if (step.value === 1) return mode.value === "password" ? (phoneOk.value && pwdOk.value && !loading.value) : (phoneOk.value && !loading.value);
   if (step.value === 2) return !otpChallengeMissing.value && codeOk.value && !loading.value;
   return pwdMatch.value && !loading.value;
 });
 const primaryDisabledReason = computed(() => {
   if (oauthBusy.value) return t.value.thirdParty.finishFirst;
+  if (waitingToResend.value) return resendInText.value;
   if (step.value === 1) {
     // Shown from the first frame, so it reads as a next step, not a format error (the hint under the field says that).
     if (!phoneOk.value) return t.value.register.ctaDisabledPhone;
@@ -714,10 +717,7 @@ function finishVerifiedOtpSignIn(verifyToken: string, context: OtpFlowContext) {
 async function requestCode(captchaTicket?: string) {
   if (loading.value) return;
   if (step.value === 1 && refreshResend() > 0) {
-    if (!otpRequestId.value) {
-      toast.info(fmt(t.value.authOtp.errorTooFrequent, { s: resendLeft.value }));
-      return;
-    }
+    if (!otpRequestId.value) return;
     focusCode();
     step.value = 2;
     return;
@@ -1075,7 +1075,7 @@ async function finishReset() {
 }
 
 function onPrimary() {
-  if (loading.value) return;
+  if (loading.value || waitingToResend.value) return;
   if (authApi.pendingLogin()) { loginRecoveryPending.value = true; void recoverLoginResult(); return; }
   if (step.value === 1 && !phoneOk.value) {
     error.value = primaryDisabledReason.value;
