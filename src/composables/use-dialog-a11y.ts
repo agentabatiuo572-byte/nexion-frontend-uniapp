@@ -766,6 +766,7 @@ export function useDialogA11y(
   // opens on its title (tabindex -1, no Tab stop), so the first focus is not a control Enter would run (03 §3.5).
   initialFocus?: () => Element | null | undefined,
   layerKind: "modal" | "strong-reminder" = "modal",
+  retainedSession?: () => unknown,
 ): void {
   // #ifdef APP-PLUS
   registerNativeDialog(open, close, nativeBack, nativePriority);
@@ -776,6 +777,7 @@ export function useDialogA11y(
   // How to find the trigger again when the page re-rendered it while the dialog was open (a fresh checkout creates the
   // order and redraws its pay button): its test id, else its role and accessible name.
   let previousTrace: Trace | null = null;
+  let triggerSession: unknown;
   let openedAt = 0;
   const layer: Layer = { order: 0, root: () => rootEl(), close, initialFocus };
   // Closed only because a newer layer took over (a notice over the payment page): the trigger is kept for its return.
@@ -891,7 +893,10 @@ export function useDialogA11y(
       const candidate = active instanceof HTMLElement && active !== document.body || active instanceof SVGElement ? active : lastFocus;
       const modal = candidate?.closest('[aria-modal="true"]');
       // Back from a pause, focus sits in the layer that is about to go: keep the trigger recorded before the pause.
-      if (!(paused && (previousFocus || previousTrace) && (!candidate || modal && modal !== rootEl()))) {
+      const session = retainedSession?.();
+      const resumed = session != null && session === triggerSession;
+      triggerSession = session;
+      if (!resumed && !(paused && (previousFocus || previousTrace) && (!candidate || modal && modal !== rootEl()))) {
         previousFocus = candidate;
         previousTrace = previousFocus && previousFocus !== document.body ? traceOf(previousFocus) : null;
       }
@@ -938,6 +943,9 @@ export function useDialogA11y(
     // #ifdef H5
     releaseLayerEntry(layer);
     // #endif
+    // A retained host temporarily lost visibility, not its original trigger.
+    if (triggerSession != null && retainedSession?.() === triggerSession) return;
+    triggerSession = undefined;
     if (wasOpen) scheduleRestore(openedAt, restore, forget);
   // immediate:有些弹层不是靠自身的 v-if 开关,而是**整个组件被父级 v-if 挂载**
   // (captcha-slider 就是这样)。它们的 open 恒为 true,不给 immediate 的话 watch

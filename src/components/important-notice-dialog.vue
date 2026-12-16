@@ -71,7 +71,7 @@ import { useTheme } from "@/store/theme";
 
 const props = defineProps<{ active: boolean }>();
 const emit = defineEmits<{ (event: "visibility-change", visible: boolean): void }>();
-const { snapshot, notice, shown, level, advisor, avatarFailed, copy, busy, act, dismiss } = useImportantNoticeDialog(() => props.active);
+const { snapshot, notice, presented, shown, level, advisor, avatarFailed, copy, busy, act, dismiss } = useImportantNoticeDialog(() => props.active);
 const theme = useTheme();
 const resolvedTheme = computed(() => theme.resolved);
 
@@ -116,8 +116,9 @@ watch([notice, snapshot], ([next, current]) => {
   cancelReadyFrame();
   if (next) {
     leaving.value = false;
-    backgrounded.value = false;
-    ready.value = false;
+    // A new route may take over an already displayed notice. Mount directly at rest.
+    backgrounded.value = presented.value;
+    ready.value = presented.value;
     session.value += 1;
     view.value = next;
     viewLevel.value = level.value;
@@ -188,8 +189,9 @@ function onScrimTap() {
   if (!inside && open.value) dismiss();
 }
 
-useDialogA11y(open, `#${dialogId}`, () => dismiss(), true, 6, () => document.getElementById(titleId), "modal");
 useModalExit(open, LEAVE_MS);
+useDialogA11y(open, `#${dialogId}`, () => dismiss(), true, 6, () => document.getElementById(titleId), "modal",
+  () => snapshot.value);
 </script>
 
 <style src="@/styles/important-notice.css"></style>

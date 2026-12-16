@@ -7,7 +7,7 @@ import { hasVisiblePullRefresh, registerPageRecovery } from "@/lib/active-page-r
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { isReadAuthorizationDenial, isTransientReadFailure, READ_RECOVERY_DELAYS_MS } from "@/lib/remote-read-failure";
 import type { ConvMessage } from "@/domain/support";
-import { otherVisibleModalOccupied, visibleModalHost } from "@/composables/use-visible-modal";
+import { otherVisibleModalOccupied, visibleModalExiting, visibleModalHost } from "@/composables/use-visible-modal";
 import { isPublicAuthRoute, isPublicReadingRoute } from "@/lib/auth-route-visibility";
 import { advisorChatRoute } from "@/lib/advisor-chat-route";
 import { navPushFromReminder } from "@/lib/route";
@@ -80,7 +80,8 @@ export const useStrongReminder = defineStore("strongReminder", () => {
     const messageId = pending.value?.messageId;
     const route = visibleModalHost.value?.route.value ?? "";
     if (!messageId || messageId === reportingId.value || gateActive.value || !canShowOnRoute(route)) return "none";
-    return opening.value || collapsed.value.has(messageId) || barOnlyRoutes.has(route) || otherVisibleModalOccupied.value ? "bar" : "dialog";
+    if (opening.value || collapsed.value.has(messageId) || barOnlyRoutes.has(route) || otherVisibleModalOccupied.value) return "bar";
+    return visibleModalExiting.value ? "none" : "dialog";
   });
 
   function collapse(): void {
