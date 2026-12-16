@@ -47,7 +47,7 @@
             <view class="pp-opt" :class="{ on: s.method === 'WALLET' && walletAllowed }" @click="payment.choose('WALLET')">
               <view class="pp-opt__row" role="radio" :tabindex="methodTabStop === 'WALLET' ? 0 : -1" :aria-checked="s.method === 'WALLET' && walletAllowed" :aria-disabled="!walletAllowed" @keydown.enter.prevent="payment.choose('WALLET')" @keydown.space.prevent="payment.choose('WALLET')">
                 <view class="pp-opt__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" /><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" /></svg></view>
-                <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.wallet }}</text><text class="pp-opt__h">{{ !balanceKnown || !walletAllowed ? (payment.available('HDPAY_BANK') || usdtAvailable ? copy.walletUnavailable : copy.walletUnread) : app.user.usdtBalance < 0 ? fill(copy.walletDebt, { amt: walletAmount(-app.user.usdtBalance) }) : fill(copy.walletAvailable, { amt: formatTruncatedAmount(app.user.usdtBalance) }) }}</text></view>
+                <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.wallet }}</text><text class="pp-opt__h">{{ walletWhy || (app.user.usdtBalance < 0 ? fill(copy.walletDebt, { amt: walletAmount(-app.user.usdtBalance) }) : fill(copy.walletAvailable, { amt: formatTruncatedAmount(app.user.usdtBalance) })) }}</text></view>
                 <view class="pp-radio" aria-hidden="true" />
               </view>
               <view v-if="shortfall > 0" class="pp-short" @click.stop>
@@ -448,7 +448,17 @@ const statusBar = (() => { try { return uni.getSystemInfoSync().statusBarHeight 
 
 useDepositPolicyRecovery(() => active.value && s.open && !s.concluded && !s.walletOnly && !s.pending);
 const balanceKnown = computed(() => Number.isFinite(app.user.usdtBalance) && app.remoteFleetHasSnapshot);
-const walletAllowed = computed(() => payment.canOperate('method', 'WALLET'));
+const walletAccess = computed(() => payment.operationAccess('method', 'WALLET'));
+const walletAllowed = computed(() => walletAccess.value.status === 'ready');
+// Refreshing the wallet blocks payment but keeps the last confirmed balance and shortfall.
+const walletWhy = computed(() => {
+  const access = walletAccess.value;
+  if (access.status === 'pending') return t.value.bankWithdrawal.loading;
+  if (access.status === 'denied') return geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
+  if (access.status === 'changed') return copy.value.changed;
+  if (!balanceKnown.value) return payment.available('HDPAY_BANK') || usdtAvailable.value ? copy.value.walletUnavailable : copy.value.walletUnread;
+  return access.status === 'ready' ? '' : t.value.topupFlow.autoRetry;
+});
 const topupBlocked = computed(() => !payment.canOperate('topup'));
 const intentAllowed = computed(() => payment.canOperate('intent'));
 // 03 §3.5 单选行 (review F10): a row that cannot be chosen is never shown checked and is no Tab stop; the group's one Tab
@@ -481,7 +491,7 @@ const bankPolicyText = computed(() => {
 const confirmWhy = computed(() => {
   if (s.step !== 'methods' || s.busy || s.confirming || s.loading) return '';
   const c = copy.value;
-  if (!walletAllowed.value || !balanceKnown.value) return payment.available('HDPAY_BANK') || usdtAvailable.value ? c.walletUnavailable : c.walletUnread;
+  if (walletWhy.value) return walletWhy.value;
   if (!walletEnough.value) return c.payWhenEnough;
   if (s.pending || s.originalRecovery) return c.checkingOriginalPayment;
   const access = payment.confirmationAccess();
