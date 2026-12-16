@@ -12,6 +12,7 @@ import { clearOrderAction, readOrderAction } from '@/lib/order-command-fence';
 import { navTo, navReplace, navBack } from '@/lib/route';
 import { formatAmount } from '@/lib/amount-display';
 import { validatePurchasePaymentReceipt } from '@/lib/purchase-payment-receipt';
+import { finishCheckoutTradein, readCheckoutTradein, rememberCheckoutOrder, type CheckoutTradeinRecovery } from '@/lib/checkout-order-recovery';
 import { legacyTrialExternalClaimNo, legacyTrialExternalMatches, PURCHASE_PAYMENT_RECORDS_TABLE, releasePurchaseCallerRecord } from '@/lib/purchase-caller-record';
 import { isTrialPaymentReviewPending, isUnpaidPaymentTerminal, purchasePaymentTiming } from '@/lib/purchase-payment-timing';
 import { originalTrialCheckoutHref } from '@/lib/trial-topup-return';
@@ -44,7 +45,7 @@ type TradeinQuoteRecovery =
   | { kind: 'unavailable' }
   | { kind: 'requote'; message: string }
   | { kind: 'rejected'; reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>> }
-  | { kind: 'original'; intentNo: string; resume: (current: () => boolean, recoverDenied: boolean) => Promise<boolean> };
+  | { kind: 'original'; intentNo: string };
 export type PurchasePaymentReadDenial = {
   cause: unknown; source?: string; accountKey: string; kind: PurchaseKind;
   orderNo?: string; claimNo?: string; intentNo?: string; commandKey?: string;
@@ -83,7 +84,7 @@ type PendingExternal = { fingerprint: string; kind: PurchaseKind; commandKey: st
   lastStatus?: string; validated?: boolean; businessDelivered?: boolean;
   claimNo?: string; legacyTrialExpiry?: boolean; expiryConfirmed?: boolean;
   structuredTrialRefusals?: boolean; trialPurchaseOutcome?: TrialPurchaseOutcome; trialCreateRefusal?: TrialExternalRefusal;
-  quoteExpiresAt?: number; bankChannelRefused?: true };
+  quoteExpiresAt?: number; bankChannelRefused?: true; tradeinCheckoutKey?: string };
 type PendingRow = { records: Record<string, PendingExternal> };
 export type PurchaseChoice = { method: 'WALLET' } | { method: 'EXTERNAL'; receipt: unknown; commandKey: string; accountKey: string };
 export type PurchaseStep = 'methods' | 'network' | 'bank';
@@ -570,6 +571,18 @@ export function refreshPendingPayments(accountKey: string, current: () => boolea
     if (orderNo) await useOrders().reconcileRemoteOrder(orderNo, () => sameAccount() && sourceCurrent());
   })));
 }
+/** Only a validated delivery or a server-confirmed terminal payment can retire the linked unsent checkout. */
+function finishLinkedTradein(accountKey: string, pending: PendingExternal) {
+  if (pending.kind !== 'TRADE_IN' || !pending.tradeinCheckoutKey || !pending.intentNo) return;
+  const { targetProductNo, sourceDeviceId } = purchaseRecordPayload(pending);
+  if (typeof targetProductNo !== 'string') return;
+  const stored = readCheckoutTradein(accountKey, targetProductNo);
+  if (!stored || stored.commandKey !== pending.tradeinCheckoutKey || stored.tradeinCommandSubmitted !== false
+      || stored.orderNo || stored.tradeinResult || stored.tradeinQuote.sourceDeviceId !== sourceDeviceId
+      || stored.tradeinOriginal?.intentNo !== pending.intentNo || stored.tradeinOriginal.commandKey !== pending.commandKey) return;
+  finishCheckoutTradein(accountKey, stored);
+  releaseListeners.forEach(listener => listener(accountKey, stored.commandKey));
+}
 function projectPassivePayment(accountKey: string, pending: PendingExternal, intent: PurchasePaymentIntent | null): string | undefined {
   if (!intent) {
     if (pending.intentNo) {
@@ -603,6 +616,7 @@ function projectPassivePayment(accountKey: string, pending: PendingExternal, int
     save({ ...pending, intentNo: intent.intentNo, lastStatus: status, businessDelivered, trialPurchaseOutcome, legacyTrialExpiry, expiryConfirmed,
       claimNo: intent.claimNo ?? paymentRecordClaimNo(pending) }, accountKey);
   }
+  if (businessDelivered || expiryConfirmed || status === 'REFUNDED') finishLinkedTradein(accountKey, pending);
   if (businessDelivered && pending.kind === 'TRIAL_CONVERT') {
     const claimNo = intent.claimNo ?? paymentRecordClaimNo(pending);
     if (claimNo) useTrialCheckout().settleExternal(claimNo, parseTrialConvertReceipt(intent.receipt), pending.commandKey);
@@ -709,6 +723,7 @@ function accept(intent: PurchasePaymentIntent, pending: PendingExternal) {
       }
     }
   }
+  if (known.businessDelivered || known.expiryConfirmed || known.lastStatus === 'REFUNDED') finishLinkedTradein(state.accountKey, known);
   const previousConclusion = purchaseConclusion(state.intent);
   state.pending = known; state.intent = intent; state.method = intent.paymentMethod;
   if (intent.deadlineAt) state.deadlineAt = Date.parse(intent.deadlineAt);
@@ -2058,25 +2073,34 @@ function activeDenial() {
     if (wallet.status === 'denied') return wallet;
   }
 }
-async function retryDeniedQuote(expected: PurchasePaymentContext, method: ExternalPaymentMethod, current: () => boolean): Promise<true | TradeinQuoteRecovery> {
+/** A quote conflict can refer to another client's command. Never look up the local placeholder as that payment. */
+async function recoverTradeinOriginal(accountKey: string, checkout: CheckoutTradeinRecovery, summary: string,
+  current: () => boolean, recoverDenied: boolean, showPayment: boolean) {
+  const link = checkout.tradeinOriginal;
+  if (!link) return;
+  const binding = useApp().accountBindingEpoch;
+  const applies = () => accountKey === account() && binding === useApp().accountBindingEpoch && current() && !state.open;
+  const intent = await readNumberedIntent('TRADE_IN', link.intentNo, true, applies, recoverDenied);
+  if (!applies() || !intent || !isVisiblePayment(intent)) return;
+  if (link.commandKey && link.commandKey !== intent.commandKey) throw new Error('PURCHASE_PAYMENT_RESPONSE_INVALID');
+  if (!link.commandKey) rememberCheckoutOrder(accountKey, { ...checkout, tradeinOriginal: { ...link, commandKey: intent.commandKey } });
+  const payload = { sourceDeviceId: checkout.tradeinQuote.sourceDeviceId, targetProductNo: checkout.productNo,
+    expectedPayableUsdt: intent.businessAmountUsdt ?? intent.subtotalUsdt };
+  const pending: PendingExternal = { ...originalFromConflict({ kind: 'TRADE_IN', intentNo: link.intentNo,
+    fingerprint: JSON.stringify(['TRADE_IN', payload]), summary }, intent), tradeinCheckoutKey: checkout.commandKey };
+  if (!resumeAllowed(pending)) return;
+  if (showPayment || !link.commandKey || intent.status === 'DELIVERED' || intent.fulfilmentStatus === 'DELIVERED')
+    await resume(pending, undefined, intent);
+  else projectPassivePayment(accountKey, pending, intent);
+}
+async function retryDeniedQuote(expected: PurchasePaymentContext, method: ExternalPaymentMethod): Promise<true | TradeinQuoteRecovery> {
   try {
     await readExternalQuote(expected, method);
     return true;
   } catch (error) {
     if (expected.kind !== 'TRADE_IN') throw error;
     const { purchaseIntentNo: intentNo, message } = asApiError(error);
-    if (intentNo) {
-      const original = { kind: expected.kind, intentNo, fingerprint: fingerprint(expected), summary: expected.summary };
-      return { kind: 'original', intentNo, resume: async (ownsCheckout, recoverDenied) => {
-        const applies = () => current() && ownsCheckout() && !state.open;
-        const intent = await readNumberedIntent('TRADE_IN', intentNo, true, applies, recoverDenied);
-        if (!applies() || !intent || !isVisiblePayment(intent)) return false;
-        const pending = originalFromConflict(original, intent);
-        if (!resumeAllowed(pending)) return false;
-        await resume(pending, undefined, intent);
-        return true;
-      } };
-    }
+    if (intentNo) return { kind: 'original', intentNo };
     if (isApiRefusal(error, 409, 'TRADEIN_SOURCE_VERSION_CONFLICT', 'TRADEIN_QUOTE_CHANGED'))
       return { kind: 'requote', message };
     const reason = tradeinPaymentRejection(error, 'external');
@@ -2102,7 +2126,7 @@ function enforceDenial(cause = activeDenial()?.cause, deniedPath?: string) {
     try {
       if (Date.now() < cooldown(QUOTES)) return false;
       // Only an answered permission check clears the previous denial in readOriginal.
-      const result = await readOriginal(QUOTES, scope, () => retryDeniedQuote(expected, method, current), current, true, 'POST');
+      const result = await readOriginal(QUOTES, scope, () => retryDeniedQuote(expected, method), current, true, 'POST');
       return current() && !deniedSource(scope) ? result : false;
     } catch (error) {
       if (!current() || expected.kind !== 'TRADE_IN') return false;
@@ -2218,7 +2242,7 @@ export function usePurchasePayment() {
     support: () => closeAndNavigate('/pages/me/support'),
     openConditions,
     reorder: () => { const again = context?.reorder, orderNo = state.orderNo; finish(null); if (again) again(); else if (orderNo && !onOrderPage(orderNo)) void navTo(`/pages/store/order-detail?id=${encodeURIComponent(orderNo)}`); },
-    pending: pendingPayments, unsettledCheckoutPayments, resume,
+    pending: pendingPayments, unsettledCheckoutPayments, resume, recoverTradeinOriginal,
     resumeDismissed: (row: PendingExternal) => dismissedResume.has(resumeKey(row)),
     dismissResume: (rows: PendingExternal[]) => { rows.forEach(row => dismissedResume.add(resumeKey(row))); },
     records: () => { try { return displayRecords(); } catch { return []; } },
