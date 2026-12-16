@@ -1735,7 +1735,7 @@ const trialReloadCooling = computed(() => trialQuoteScreenUnavailable.value && !
   && Date.now() < trialReloadRetryNotBefore.value);
 // Why an ordinary checkout waits on the trial state, for the page and its tray only (what may be paid stays trialQuoteUnavailable):
 // a start or cancel still being confirmed, a read under way with no failure behind it (as trial.vue), else a failed read.
-const trialWaitReason = computed(() => trialReadDenialMessage.value ? "failed" : freeTrial.authorityResultUnknown ? "confirming"
+const trialWaitReason = computed(() => freeTrial.authorityResultUnknown ? "confirming" : trialReadDenialMessage.value ? "failed"
   : (hasOriginalCheckout.value || trialConversionRefused.value)
     && (!trialConversionRefused.value || freeTrial.authorityStatus === "ready")
     && freeTrial.isOwnTrialDevice(productId.value) ? "ownTrialDeviceOrder"
