@@ -7,7 +7,7 @@ export const paymentPinFixtureOtp = '012345';
 
 export function createPaymentPinFlowFixture({ now = Date.now } = {}) {
   const orders = new Map(), quotes = new Map(), commands = new Map(), challenges = new Map(), proofs = new Map();
-  const changeAttempts = new Map(), changeProofs = new Map();
+  const changeAttempts = new Map(), changeProofs = new Map(), tradeinAttempts = new Map();
   const changeProofTtlMs = Number(process.env.DEMO_PAYMENT_PIN_CHANGE_PROOF_TTL_MS ?? 600_000);
   const attemptNoFormat = /^[A-Za-z0-9:_-]{8,128}$/;
   const invalidChangeProof = 'PAYMENT_PASSWORD_CHANGE_PROOF_INVALID_OR_EXPIRED';
@@ -239,5 +239,28 @@ export function createPaymentPinFlowFixture({ now = Date.now } = {}) {
     if(path==='/api/trial/state'||path==='/api/trial/eligibility')return ok({...data,canStart:false,reason:'used',state:'ELIGIBLE',version:1});
     return ok(data??{});
   }
-  return {handle,authorize,state,orders,commands};
+  function authorizeTradein(body, key) {
+    const {paymentPassword,credentialVersion,attemptNo}=body;
+    if (paymentPassword==null || credentialVersion==null || attemptNo==null)
+      return fail(422,'PAYMENT_PASSWORD_REQUIRED',pinState());
+    if (typeof paymentPassword!=='string' || !/^[0-9]{6}$/.test(paymentPassword)
+      || typeof attemptNo!=='string' || !attemptNoFormat.test(attemptNo))
+      return fail(422,'PAYMENT_PASSWORD_INVALID',pinState());
+    const prior=tradeinAttempts.get(attemptNo);
+    if (prior) {
+      if (prior.key!==key || prior.credentialVersion!==credentialVersion)
+        return fail(409,'PAYMENT_PASSWORD_ATTEMPT_CONFLICT',pinState());
+      return prior.rejection ?? fail(409,'PAYMENT_PASSWORD_ATTEMPT_ALREADY_USED',pinState());
+    }
+    const locked=pinState().lockedUntil!==null;
+    const result=authorize(body);
+    if (result.status===200 || result.message==='PAYMENT_PASSWORD_INCORRECT' || (result.status===429 && !locked))
+      tradeinAttempts.set(attemptNo,{key,credentialVersion,rejection:result.status===200 ? null : result});
+    return result;
+  }
+  function resetPayments() {
+    tradeinAttempts.clear();
+    for (const key of commands.keys()) if (!key.startsWith('security:')) commands.delete(key);
+  }
+  return {handle,authorize,authorizeTradein,resetPayments,state,orders,commands};
 }

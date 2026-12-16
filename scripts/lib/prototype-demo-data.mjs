@@ -1278,7 +1278,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   };
   if(pathname.startsWith('/api/promotion-commands/'))return state.commands?.[decodeURIComponent(pathname.split('/').pop())]||{idempotencyKey:decodeURIComponent(pathname.split('/').pop()),operation:url.searchParams.get('operation'),targetId:url.searchParams.get('targetId'),status:'NOT_FOUND',order:null};
   // Event commands authenticate and replay by account in demoH4EventResponse, even if an order used the same key.
-  if(!request.verifiedPayment&&!request.tracksOrderCreate&&!milestoneClaim&&pathname!=='/api/points/sign-in'&&pathname!=='/api/app/trade-in/capacity-replace'
+  if(!request.verifiedPayment&&!request.tracksOrderCreate&&!milestoneClaim&&pathname!=='/api/points/sign-in'&&!pathname.startsWith('/api/app/trade-in/')
       &&request.method()==='POST'&&!/^\/api\/events\/[^/]+\/(join|claim|spin|reminder)$/.test(pathname)
       &&commandKey&&state.commands?.[commandKey])return structuredClone(state.commands[commandKey].response);
   if(pathname==='/api/config/platform'){
@@ -1580,6 +1580,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   // Keep-old-device: paid from the wallet, or delivered after a verified external payment.
   const keepingCapacity=pathname==='/api/app/trade-in/capacity-keep'&&(!paid||paid.kind==='CAPACITY_KEEP');
   if(pathname==='/api/app/trade-in/submit'||pathname==='/api/app/trade-in/capacity-replace'||keepingCapacity){
+    if(!paid&&!request.walletAuthorized)refuse('PAYMENT_PASSWORD_REQUIRED');
     const replacingCapacity=pathname.endsWith('/capacity-replace');
     const input=request.postDataJSON();
     let quote;
@@ -1636,7 +1637,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     const paymentReceipt={orderNo,targetDeviceId,orderStatus:'COMPLETED',walletDebitUsdt:paid?0:quote.payableUsdt,walletBalanceAfterUsdt:demoWalletUsdt(state)};
     if(keepingCapacity)return {...paymentReceipt,operationNo:'DEMO-KEEP-'+sequence,deviceStatus:'ACTIVE'};
     const receipt={...paymentReceipt,tradeinNo:order.tradeinNo,sourceDeviceId:quote.sourceDeviceId,targetDeviceStatus:quote.targetDeviceStatus,applicationStatus:'COMPLETED',discountUsdt:quote.discountUsdt};
-    return replacingCapacity||paid?receipt:remember('tradeinSubmit',orderNo,receipt,order);
+    return receipt;
   }
   function capacityQuote(){
     const {targetProductNo}=request.postDataJSON();
