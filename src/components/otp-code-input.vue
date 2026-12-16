@@ -8,7 +8,7 @@
     </view>
     <input class="otp-code__field" type="text" inputmode="numeric" text-content-type="oneTimeCode" :value="shown"
       :focus="focus" :cursor-spacing="cursorSpacing" :aria-label="label" confirm-type="done"
-      @input="onInput" @focus="focused = true" @blur="focused = false" @confirm="emit('confirm')" />
+      @input="onInput" @focus="focused = true" @blur="focused = false" @confirm="modelValue.length === 6 && emit('confirm')" />
   </view>
 </template>
 <script setup lang="ts">
