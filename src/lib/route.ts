@@ -128,30 +128,39 @@ function forceNavigation(target: string | ForcedNavigationOptions, replace: bool
 // Focus across a child page and back (07 DS-A13): a page that opens a child page keeps the entry that opened it, and when the
 // user comes back focus returns there, or to the page's fallback when that entry is gone or unusable. Only H5 has a DOM;
 // the App's logic layer leaves focus to the platform.
-const returnFocusEntries = new Map<string, Element>();
-function currentPageRoute(): string {
-  try { const pages = getCurrentPages(); return pages[pages.length - 1]?.route ?? ""; } catch { return ""; }
+// An entry belongs to the page instance that opened the child page: a later visit to the same route is a new page and takes
+// no old entry, and the entry of a page that has left the stack (the child page went elsewhere, never back) is dropped.
+const returnFocusEntries = new Map<object, Element>();
+function currentReturnFocusPage(): object | undefined {
+  let pages: object[] = [];
+  try { pages = getCurrentPages(); } catch { /* unavailable → no page to return to */ }
+  for (const page of returnFocusEntries.keys()) if (!pages.includes(page)) returnFocusEntries.delete(page);
+  return pages[pages.length - 1];
 }
 export function rememberReturnFocus(): void {
   if (typeof document === "undefined") return;
+  const page = currentReturnFocusPage();
   const held = document.activeElement;
-  if (held && held !== document.body) returnFocusEntries.set(currentPageRoute(), held);
+  if (page && held && held !== document.body) returnFocusEntries.set(page, held);
 }
 export function restoreReturnFocus(fallbackSelector: string): void {
   if (typeof document === "undefined") return;
-  const route = currentPageRoute();
-  const held = returnFocusEntries.get(route);
-  if (!held) return;
-  returnFocusEntries.delete(route);
+  const page = currentReturnFocusPage();
+  const held = page && returnFocusEntries.get(page);
+  if (!page || !held) return;
+  returnFocusEntries.delete(page);
   // The page may still be re-reading and show its list a moment later: look again for up to 2s, never taking focus the
-  // user has already placed.
+  // user has already placed. A hidden or disabled candidate is no hit: the next one is tried, and while none takes focus
+  // the look goes on.
   let tries = 0;
   const attempt = () => {
     if (document.activeElement && document.activeElement !== document.body) return;
-    const usable = held instanceof HTMLElement && held.isConnected && held.offsetParent !== null && held.getAttribute("aria-disabled") !== "true";
-    const target = usable ? held : document.querySelector<HTMLElement>(fallbackSelector);
-    if (target) target.focus();
-    else if (++tries < 20) setTimeout(attempt, 100);
+    for (const target of [held, ...Array.from(document.querySelectorAll(fallbackSelector))]) {
+      if (!(target instanceof HTMLElement) || target.getClientRects().length === 0 || target.getAttribute("aria-disabled") === "true") continue;
+      target.focus();
+      if (document.activeElement === target) return;
+    }
+    if (++tries < 20) setTimeout(attempt, 100);
   };
   setTimeout(attempt, 0);
 }

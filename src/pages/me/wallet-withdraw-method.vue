@@ -13,7 +13,7 @@
     </EmptyState>
     <!-- Both methods confirmed closed and nothing of the user's own is open (C03): one page-centre empty result (03 §3.4,
          10.1 缺省页标题), support at the bottom. -->
-    <EmptyState v-else-if="noMethods" kind="empty-list" page role="status" :title="t.bankWithdrawal.noMethodTitle" />
+    <EmptyState v-else-if="noMethods" kind="empty-list" page role="status" title-id="withdraw-methods-none" :title="t.bankWithdrawal.noMethodTitle" />
     <view v-else class="withdraw-methods">
       <!-- Both closed with an open original (C04): the empty state, then one row per original into its own page; these are
            the user's open withdrawals, not new methods (03 §3.5 列表行). The bank row stands for the bank page's one recovery
@@ -186,11 +186,12 @@ function reset() {
   if (visible) void load();
 }
 watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const, reset);
-// Back from the network list (all networks closed, or back): focus returns to USDT, else to a method still open (DS-A13).
+// Back from the network list (all networks closed, or back): focus returns to USDT, else to a method still open, else to the
+// page's result title when no method is shown (03 §3.5, DS-A13).
 onShow(async () => {
   visible = true;
   await load();
-  if (visible) restoreReturnFocus(".withdraw-methods :is(.method, .nx-list-row):not([aria-disabled='true'])");
+  if (visible) restoreReturnFocus(".withdraw-methods :is(.method, .nx-list-row):not([aria-disabled='true']), #withdraw-methods-result, #withdraw-methods-none");
 });
 onHide(() => { visible = false; revision++; checking.value = false; });
 watch(foregroundReadAllowed, (allowed, previous) => { if (visible && allowed && !previous && (readFailed.value || policyFailed.value)) void load(); });
