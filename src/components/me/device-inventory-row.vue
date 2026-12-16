@@ -3,7 +3,7 @@
   <DeviceUnclassifiedCard v-if="device.kind === 'unknown'" :device="device" />
   <view v-else ref="loopRef" class="device-inventory-row" :class="{ 'device-inventory-row--idle': !active, 'device-inventory-row--stop-pending': giftStopPending, 'nx-loops-paused': !loops.running.value }" :id="`device-card-${device.id}`" :data-device-key="`device:${device.id}`">
     <view class="device-inventory-row__head">
-      <view class="device-inventory-row__art" :class="{ 'device-inventory-row__art--inactive': !active }">
+      <view class="device-inventory-row__art" :class="{ 'device-inventory-row__art--inactive': !active, 'device-inventory-row__art--phone': device.kind === 'phone' }">
         <image v-if="imageSrc" class="device-inventory-row__image" :src="imageSrc" mode="aspectFit" @error="imageError" />
         <svg v-else width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 21h8m-4-5v5" /></svg>
       </view>
@@ -435,6 +435,9 @@ async function chooseMenu(action: "toggle" | "tradein" | "undo") {
 .device-inventory-row__art { position: relative; display: grid; place-items: center; width: 100px; height: 56px; margin-left: -12px; }
 .device-inventory-row__image { position: absolute; left: 0; top: 50%; display: block; width: 100px; height: 100px; transform: translateY(-56%); pointer-events: none; }
 .device-inventory-row__art--inactive .device-inventory-row__image { filter: grayscale(.85); opacity: .55; }
+/* The phone art has no disc, so it gets the warehouse floor shadow under its base, level with the other devices' discs. */
+.device-inventory-row__art--phone::before { content: ""; position: absolute; left: 30%; right: 30%; bottom: 0; height: 8px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--v5-bg) 65%, transparent), transparent); }
+[data-theme="light"] .device-inventory-row__art--phone::before { background: radial-gradient(closest-side, color-mix(in srgb, var(--v5-ink) 20%, transparent), transparent); }
 .device-inventory-row__identity { min-width: 0; }
 /* The card opens no device page (更多 only exists on active cards), so a long name wraps in full instead of being cut (03 §3.6.1). */
 .device-inventory-row__name { display: block; overflow-wrap: break-word; font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); }

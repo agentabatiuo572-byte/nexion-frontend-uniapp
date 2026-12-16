@@ -9,7 +9,7 @@ import { useProductImage } from "./use-product-image";
 export function useDeviceProductImage(device: () => Pick<Device, "kind" | "productCode" | "capacitySource">) {
   const source = computed(() => {
     const row = device();
-    if (row.kind === "phone") return "/static/img/home-glass-20260928/phone.webp";
+    if (row.kind === "phone") return "/static/img/home-glass-20260928/phone-bare.webp";
     const sku = row.productCode?.trim() || (row.capacitySource !== "server" ? row.kind : "");
     if (!sku) return undefined;
     return getProductMedia(sku)?.src;
