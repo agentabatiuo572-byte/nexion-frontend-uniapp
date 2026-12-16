@@ -659,17 +659,27 @@ function genesisAccount(state, accountId, now) {
     holdings.unshift({holdingNo:'DEMO-GENESIS-0001',seriesCode:series.seriesCode,status:'ACTIVE',
       acquiredPriceUsdt:series.priceUsdt,acquiredAt:new Date((state.previewFactsAt??now)-day).toISOString(),listedAt:null});
   }
-  const hasSeries = market.enabled || holdings.length>0;
+  const hasSeries = state.launchPreview!==true && (market.enabled || holdings.length>0);
   return {...authority,series:hasSeries?series:null,sale:hasSeries?sale:null,
     eligibility:hasSeries?genesisEligibility(state,holdings.length,now):null,
-    marketEnabled:market.enabled,emissionOpen:false,holdings,emissions:[],
+    marketEnabled:hasSeries&&market.enabled,emissionOpen:false,holdings,emissions:[],
+    ...(state.launchPreview===true?{emissionTotals:{paidUsdt:0,pendingUsdt:0}}:{}),
     orders:purchases.map(purchase=>purchase.order).reverse(),walletBalanceUsdt:demoWalletUsdt(state)};
 }
 
-function genesisPurchase(state, accountId, key, quantity, now) {
+function genesisPurchase(state, accountId, key, {quantity,expectedPriceUsdt}, now) {
   if(!accountId)throw Object.assign(new Error('AUTH_REQUIRED'),{status:401});
-  if(!key)throw Object.assign(new Error('IDEMPOTENCY_KEY_REQUIRED'),{status:422});
+  const launch=state.launchPreview===true;
+  if(!key||(launch&&key.length>200))
+    throw Object.assign(new Error(launch?'GENESIS_IDEMPOTENCY_KEY_REQUIRED':'IDEMPOTENCY_KEY_REQUIRED'),{status:422});
   if(!Number.isSafeInteger(quantity)||quantity<1)throw Object.assign(new Error('GENESIS_QUANTITY_INVALID'),{status:422});
+  if(launch){
+    // AppGenesisService validates the confirmed price before checking market availability.
+    const price=Number(expectedPriceUsdt);
+    if(price<=0||price>1e12||price!==Number(quoteMoney(price)))
+      throw Object.assign(new Error('GENESIS_EXPECTED_PRICE_INVALID'),{status:422});
+    refuse('GENESIS_MARKET_PAUSED');
+  }
   const purchases = state.genesisPurchases??=[];
   const prior = purchases.find(purchase=>purchase.accountId===accountId&&purchase.key===key);
   if(prior){
@@ -1251,7 +1261,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       &&commandKey&&state.commands?.[commandKey])return structuredClone(state.commands[commandKey].response);
   if(pathname==='/api/config/platform'){
     const config=structuredClone(base());
-    config.interfaceLanguages=previewInterfaceLanguages(state.interfaceLanguagesState);
+    const languageState=state.launchPreview===true?'default':state.interfaceLanguagesState;
+    config.interfaceLanguages=previewInterfaceLanguages(languageState);
     config.featureFlags.stakingVisible=false;
     config.featureFlags.homeWeeklyPromoEnabled=true;
     config.share.baseUrl='https://demo.uvel.example/ref/';
@@ -1278,7 +1289,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     if(state.inviteCodeRequiredState==='legacy')return platform;
     platform.inviteCodeRequired=state.inviteCodeRequiredState==='on';
     if(url.searchParams.get('snapshot')!=='true')return platform;
-    const version=`preview-invite-${state.inviteCodeRequiredState}-${state.interfaceLanguagesState}-${state.referralRewardConfigState??'legacy'}`;
+    const version=`preview-invite-${state.inviteCodeRequiredState}-${languageState}-${state.referralRewardConfigState??'legacy'}${state.launchPreview===true?'-launch':''}`;
     if(url.searchParams.get('knownVersion')===version)return {version,unchanged:true,platform:null,referralRewards:null};
     return {version,unchanged:false,platform,referralRewards:referralConfig()};
   }
@@ -1682,12 +1693,16 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     const history = url.searchParams.get('history');
     if(history==='listings')return {...authority,items:market.listings,nextCursor:null};
     if(history==='transactions')return {...authority,items:market.transactions,nextCursor:null};
+    if(state.launchPreview===true)throw Object.assign(new Error('GENESIS_SERIES_UNAVAILABLE'),{status:503});
     return market;
   }
   if(pathname==='/api/genesis/purchase'&&request.method()==='POST')
-    return genesisPurchase(state,previewAccountId(state,request.headers()),commandKey?.trim(),request.postDataJSON().quantity,now);
+    return genesisPurchase(state,previewAccountId(state,request.headers()),commandKey?.trim(),request.postDataJSON(),now);
   if(pathname==='/api/genesis/account'||pathname==='/api/genesis/eligibility'){
     const accountId = previewAccountId(state, request?.headers?.()??{});
+    if(state.launchPreview===true&&!accountId)throw Object.assign(new Error('AUTH_REQUIRED'),{status:401});
+    if(state.launchPreview===true&&pathname==='/api/genesis/eligibility')
+      throw Object.assign(new Error('GENESIS_SERIES_UNAVAILABLE'),{status:503});
     const account = genesisAccount(state,accountId,now);
     if(pathname==='/api/genesis/eligibility')return genesisEligibility(state,account.holdings.length,now);
     if(url.searchParams.has('history'))return {...authority,
