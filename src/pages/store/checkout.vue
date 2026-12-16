@@ -1976,7 +1976,7 @@ async function resumeUnpaidTradein() {
   await resumePendingRemoteTradein(captureCheckoutRoute(), { resumeUnpaidKey: original.commandKey, recoverDenied: true });
 }
 const tradeinInputChanged = ref(false);
-const tradeinLayerDenial = shallowRef<PurchasePaymentReadDenial | null>(null);
+const tradeinLayerDenial = shallowRef<(PurchasePaymentReadDenial & { eligibilityRefused?: boolean }) | null>(null);
 const tradeinReviewRefusal = shallowRef<{ key: string; reason: string } | null>(null);
 const tradeinQuotePath = "/api/app/trade-in/quote";
 function tradeinReviewRefusalReason(cause: unknown) {
@@ -1992,7 +1992,8 @@ const tradeinReadDenial = computed(() => {
 // device again when the old one cannot be traded in, else back to the store. The original key was never accepted, so nothing
 // was charged.
 const tradeinRefusalView = computed(() => {
-  const reason = !unpaidTradein.value && tradeinReviewRefusal.value?.reason;
+  const reason = !unpaidTradein.value && (tradeinLayerDenial.value?.eligibilityRefused
+    ? 'TRADEIN_ELIGIBILITY_NOT_MET' : tradeinReviewRefusal.value?.reason);
   if (!reason) return null;
   if (reason === "TRADEIN_SOURCE_NOT_ACTIVE_OR_NOT_OWNED")
     return { title: flowCopy.value.rejectTradeinBusyTitle, note: flowCopy.value.noCharge, exitLabel: t.value.store.coChooseOtherDevice, exit: () => void navTo("/pages/me/devices") };
@@ -4189,6 +4190,11 @@ function rejectRemoteTradein(accountKey: string, recovery: CheckoutTradeinRecove
   throw new Error('PAYMENT_CANCELLED');
 }
 
+function isUnsubmittedTradeinQuote(stored: CheckoutTradeinRecovery, denial: PurchasePaymentReadDenial, accountKey: string, key: string) {
+  return denial.accountKey === accountKey && stored.tradeinCommandSubmitted === false && !stored.orderNo && !stored.tradeinResult
+    && !denial.orderNo && !denial.intentNo && !hasTradeinPurchaseIntent(accountKey, key);
+}
+
 async function requoteRejectedTradein(recovery: CheckoutTradeinRecovery, scope: CheckoutRouteScope,
   current: () => boolean, recoverDenied: boolean, message: string): Promise<never> {
   resetRejectedTradein(recovery, false);
@@ -4417,6 +4423,16 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
                 return requoteRejectedTradein(recovery, submissionScope, scopeIsCurrent, recoverDenied, "TRADEIN_SOURCE_VERSION_CONFLICT");
               return rejectCommand("TRADEIN_SOURCE_VERSION_CONFLICT");
             }
+            const denial = tradeinLayerDenial.value;
+            if (denial?.recoverQuote && denial.commandKey === key
+                && isApiRefusal(denial.cause, 403, 'TRADEIN_ELIGIBILITY_NOT_MET')) {
+              const stored = readCheckoutTradein(accountKey, recovery.productNo);
+              if (stored?.commandKey === recovery.commandKey && isUnsubmittedTradeinQuote(stored, denial, accountKey, key)) {
+                // Keep the recoverable denial, not a final review refusal that would block recoverQuote.
+                tradeinLayerDenial.value = { ...denial, eligibilityRefused: true };
+                throw new Error('TRADEIN_QUOTE_INELIGIBLE');
+              }
+            }
             if (tradeinReadDenial.value || canAccess().status !== "ready") throw new Error("PAYMENT_RESULT_UNRESOLVED");
             if (refusedPurchasePayment(submissionScope.accountKey, key)) throw new Error('PAYMENT_CANCELLED');
             // The server no longer holds this payment and its record is released: nothing is left to recover.
@@ -4543,8 +4559,7 @@ async function resumePendingRemoteTradein(scope: CheckoutRouteScope,
         // A quote refusal never resolves a submitted payment. Only retire the original unsent choice.
         const stored = readCheckoutTradein(scope.accountKey, scope.productNo);
         if (denial.commandKey !== key || stored?.commandKey !== recovery.commandKey) return true;
-        if (stored.tradeinCommandSubmitted === false && !stored.orderNo && !stored.tradeinResult
-            && !denial.intentNo && !hasTradeinPurchaseIntent(scope.accountKey, key)) {
+        if (isUnsubmittedTradeinQuote(stored, denial, scope.accountKey, key)) {
           finishCheckoutTradein(scope.accountKey, stored);
           await requoteRejectedTradein(stored, scope, current, recoverDenied, "TRADEIN_SOURCE_VERSION_CONFLICT");
         }
@@ -5009,7 +5024,7 @@ async function submitRemoteOrder(): Promise<void> {
       presentSettledPurchase(false);
       return;
     }
-    if (error instanceof Error && error.message === 'PAYMENT_CANCELLED') return;
+    if (error instanceof Error && (error.message === 'PAYMENT_CANCELLED' || error.message === 'TRADEIN_QUOTE_INELIGIBLE')) return;
     const apiError = asApiError(error);
     const rejection = orderPaymentRejection(error, locale.code);
     const trialRequired = orderTrialConversionRequired(error);
