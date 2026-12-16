@@ -339,8 +339,10 @@ function onBadgeError() {
   receiveBadgeReady(props.session, false);
 }
 
-if (badgeSrc.value) fallbackTimer = setTimeout(onBadgeError, 1500);
-else receiveBadgeReady(props.session);
+if (!props.ready) {
+  if (badgeSrc.value) fallbackTimer = setTimeout(onBadgeError, 1500);
+  else receiveBadgeReady(props.session);
+}
 
 // Smooth height expansion when advisor info arrives after the card is already visible.
 const advisorRevealed = ref(!!props.advisor);

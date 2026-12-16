@@ -21,11 +21,26 @@ import { toast } from "./ui";
 const actedKey = "uvel-important-notice-acted-accounts-v1";
 const shownKey = "uvel-important-notice-shown:";
 
+// #ifdef H5
+// An opener clones sessionStorage into a new tab. A reload of that tab is still the same round.
+if (typeof window !== "undefined" && window.opener && window.history.length === 1) {
+  const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  if (navigation?.type === "navigate") {
+    try {
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith(shownKey)) sessionStorage.removeItem(key);
+      }
+    } catch { /* Storage unavailable: the in-memory round still works. */ }
+  }
+}
+// #endif
+
 export const useImportantNotice = defineStore("importantNotice", () => {
   const reminder = useStrongReminder();
   const locale = useLocaleStore();
   const notice = shallowRef<ImportantNotice | null>(null);
   const manual = ref(false);
+  const presented = ref(false);
   const busy = ref(false);
   const active = ref(false);
   const used = ref(false);
@@ -117,8 +132,10 @@ export const useImportantNotice = defineStore("importantNotice", () => {
 
   function shown(value: ImportantNotice) {
     if (value !== notice.value || !current()) return false;
-    if (manual.value || used.value) return true;
-    if (!canPresent.value) return false;
+    if (presented.value) return true;
+    if (!manual.value && !canPresent.value) return false;
+    presented.value = true;
+    if (manual.value) return true;
     used.value = true;
     // #ifdef H5
     try { sessionStorage.setItem(shownKey + account, "1"); } catch { /* In-memory round remains in force. */ }
@@ -143,7 +160,11 @@ export const useImportantNotice = defineStore("importantNotice", () => {
   function dismiss() {
     busy.value = false;
     notice.value = null;
+    presented.value = false;
     manual.value = false;
+  }
+  function cancelManualPreload() {
+    if (manual.value && !presented.value) dismiss();
   }
   function finish(value: ImportantNotice, opened: boolean) {
     if (value !== notice.value || !current()) return;
@@ -226,6 +247,6 @@ export const useImportantNotice = defineStore("importantNotice", () => {
   });
   onScopeDispose(() => { unsubscribe?.(); clearAccount(); });
 
-  return { notice, manual, copy, busy, blocksMilestone, shown, dismiss, act, openFromNotification,
+  return { notice, manual, presented, copy, busy, blocksMilestone, shown, dismiss, act, openFromNotification, cancelManualPreload,
     bindAccount, start, stop, refresh, blockedPageShown };
 });
