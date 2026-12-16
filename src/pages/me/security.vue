@@ -721,8 +721,10 @@ function createSecurityRead(lane: SecurityRead, read: (isCurrent: () => boolean,
     const accountKey = auth.accountId;
     const isCurrent = (): boolean => securityReadsInFlight.get(lane) === request
       && isCurrentSecurityRequest(pageScope, accountScope, accountKey);
-    const request = Promise.resolve().then(() => {
-      return isCurrent() && canReadRemoteSecurity() && isLaneAllowed(lane) ? read(isCurrent, accountKey) : false;
+    const request = Promise.resolve().then(async () => {
+      const ok = isCurrent() && canReadRemoteSecurity() && isLaneAllowed(lane) && await read(isCurrent, accountKey);
+      // A conflict may retire this read while a pull refresh awaits it. Only the current read can fail the pull.
+      return !isCurrent() || ok;
     }).finally(() => {
       if (securityReadsInFlight.get(lane) === request) securityReadsInFlight.delete(lane);
     });
