@@ -176,7 +176,7 @@ export interface CreateOrderRequest {
 export type OrderCreateCommand =
   | { status: "PROCESSING" | "NOT_FOUND" | "UNKNOWN" }
   | { status: "FAILED"; code: number; message: string }
-  | { status: "SUCCEEDED"; orderNo: string };
+  | { status: "SUCCEEDED"; orderNo: string; canonicalStatus: string | null };
 
 export interface OrderApi {
   list(beforeOrderNo?: string | null, pageSize?: number): Promise<CanonicalOrderList>;
@@ -672,7 +672,7 @@ export function createOrderApi(client: ApiClient, mode: ApiEnvironment = "prod",
             if (payload.status === "SUCCEEDED" && payload.error === null) {
               const order = record(payload.order);
               nonEmptyString(order.orderStatus);
-              return { status: "SUCCEEDED", orderNo: nonEmptyString(order.orderNo) };
+              return { status: "SUCCEEDED", orderNo: nonEmptyString(order.orderNo), canonicalStatus: nullableString(order.canonicalStatus) };
             }
             return invalid();
           },

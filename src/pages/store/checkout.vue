@@ -463,7 +463,7 @@ import { useApp } from "@/store/app";
 import { useOrders, type Order } from "@/store/orders";
 import { useAuth } from "@/store/auth";
 import { acquireAccountCommandKey, readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
-import { readCheckoutOrderPointer, rememberCheckoutOrder, recoverCheckoutOrder, forgetCheckoutOrder, readCheckoutTradein, finishCheckoutTradein, hasKnownCheckoutTradeinStatus, type CheckoutTradeinRecovery } from "@/lib/checkout-order-recovery";
+import { readCheckoutOrderPointer, rememberCheckoutOrder, recoverCheckoutOrder, routeRecoveredCheckoutOrder, forgetCheckoutOrder, readCheckoutTradein, finishCheckoutTradein, hasKnownCheckoutTradeinStatus, type CheckoutTradeinRecovery } from "@/lib/checkout-order-recovery";
 import { checkoutCreateRequest, confirmedOrderAmountUsdt, readCheckoutCreate, rememberCheckoutCreate, forgetCheckoutCreate, completeFailedCheckoutCreate, type PendingCheckoutCreate } from '@/lib/checkout-create-recovery';
 import { orderPaymentRejection, orderTrialConversionRequired, trialConversionReviewHref, tradeinPaymentRejection, tradeinRejectionKey, tradeinRejectionToast, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
 import { CheckoutRouteFence, type CheckoutRouteScope } from "@/lib/checkout-route-fence";
@@ -4617,14 +4617,32 @@ async function checkPendingCheckoutCreate(recoverDenied: boolean) {
   }
   if (!current() || associated && !sourceCurrent()) return;
   pendingCreateReadDenial.value = undefined;
+  if (!pending && (!pointer || pendingCreatePointer.value !== pointer)) return;
+  if (result.status === 'SUCCEEDED') {
+    const original = pending ? { productNo: scope.productNo, orderNo: result.orderNo,
+      intent: pending.intent, commandKey: pending.request.idempotencyKey } : pointer;
+    if (!original || original.orderNo !== result.orderNo) return;
+    if (pending) {
+      rememberCheckoutOrder(scope.accountKey, original);
+      forgetCheckoutCreate(scope.accountKey, pending);
+      pendingCheckoutCreate.value = null;
+    }
+    pendingCreatePointer.value = null;
+    const outcome = await routeRecoveredCheckoutOrder(scope.accountKey, original, result.canonicalStatus, {
+      isCurrentAccount: () => isCurrentAccountScope({ accountKey: scope.accountKey, epoch: scope.accountEpoch }),
+      navigate: url => {
+        pendingCreateFound.value = true;
+        return navigateOriginalCheckoutOrder(`${url}&readback=1`, scope);
+      },
+    });
+    if (outcome === 'absent' && isCurrentCheckoutRoute(scope)) {
+      step.value = 'select-payment';
+      if (!ordinaryCheckoutInitialized.value) await initializeCheckout(beginCheckoutRoute(), 'read-only');
+    }
+    return;
+  }
   if (!pending) {
-    if (!pointer || pendingCreatePointer.value !== pointer || !isCurrentCheckoutRoute(scope)
-        || !isTopCheckoutPage() || !foregroundReadAllowed()) return;
-    if (result.status === "SUCCEEDED" && result.orderNo === pointer.orderNo) {
-      pendingCreatePointer.value = null;
-      pendingCreateFound.value = true;
-      await navigateOriginalCheckoutOrder(`/pages/store/order-detail?id=${encodeURIComponent(result.orderNo)}&readback=1`, scope);
-    } else if (result.status === "FAILED" || result.status === "NOT_FOUND") pendingCreatePointer.value = null;
+    if (result.status === "FAILED" || result.status === "NOT_FOUND") pendingCreatePointer.value = null;
     return;
   }
   if (!isCurrentCheckoutRoute(scope) || !isTopCheckoutPage() || !foregroundReadAllowed()
@@ -4670,13 +4688,6 @@ async function checkPendingCheckoutCreate(recoverDenied: boolean) {
           : orderPaymentRejection(failure, locale.code) ?? t.value.tradein.errPurchaseFailed;
     toast.warn(reason);
     if (!ordinaryCheckoutInitialized.value) await initializeCheckout(beginCheckoutRoute(), "read-only");
-  } else if (result.status === 'SUCCEEDED') {
-    rememberCheckoutOrder(scope.accountKey, { productNo: scope.productNo, orderNo: result.orderNo,
-      intent: pending.intent, commandKey: pending.request.idempotencyKey });
-    forgetCheckoutCreate(scope.accountKey, pending);
-    pendingCheckoutCreate.value = null;
-    pendingCreateFound.value = true;
-    await navigateOriginalCheckoutOrder(`/pages/store/order-detail?id=${encodeURIComponent(result.orderNo)}&readback=1`, scope);
   }
 }
 
