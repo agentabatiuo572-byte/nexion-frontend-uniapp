@@ -281,10 +281,11 @@ useDialogA11y(computed(() => sheet.open), ".vcs-root", hide);
   display: flex;
   flex-direction: column;
 }
-/* Eyebrow: interface font, label role 12/16 500, no tracking or capitals (01 §1.2 字距, 06 §6.3 no monospace for style). */
+/* Eyebrow: interface font, label role 12/16 500, no tracking or capitals (01 §1.2 字距, 06 §6.3 no monospace for style);
+   auxiliary colour, the brand hue stays with the sheet's action (01 §1.1.1). */
 .vcs-cap {
   font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-chip-lh) var(--font-v5);
-  color: var(--v5-brand);
+  color: var(--v5-ink-3);
 }
 /* Sheet title: overview-title role (03 §3.9). */
 .vcs-title {
@@ -318,7 +319,8 @@ useDialogA11y(computed(() => sheet.open), ".vcs-root", hide);
   gap: 12px;
   border-radius: 16px;
   padding: 16px;
-  background: color-mix(in srgb, var(--v5-brand) 6%, var(--v5-surface-2));
+  /* In-card info block on the sheet: plain secondary surface, no brand tint (01 §1.1.2 纯色, 01 §1.3 卡内信息块). */
+  background: var(--v5-surface-2);
 }
 /* The stub is as wide as its face value (at least 104px): the value stays whole on one line, the condition wraps under it. */
 .vcs-card-l {

@@ -1981,10 +1981,8 @@ const dangerLabelStyle: CSSProperties = rowLabelStyle;
 .security-denied__title { flex:1 1 160px; min-width:0; color:var(--v5-ink); font:500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
 .security-denied__link { flex:none; margin-left:auto; }
 .security-providers :deep(.oauth-title) { font:var(--ui-type-section-weight) var(--ui-type-section)/var(--ui-type-section-lh) var(--font-v5); margin:0 4px 12px; color:var(--v5-ink); }
-.security-providers :deep(.auth-provider) { position:relative; height:88px; min-height:88px; border-radius:18px; background:var(--v5-surface); gap:6px; }
-.security-providers :deep(.auth-provider--linked) { box-shadow:none; }
-:global([data-theme="light"] .security-providers .auth-provider--linked) { box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--v5-success) 55%,transparent); }
-.security-providers :deep(.auth-provider--linked)::after { content:""; position:absolute; top:8px; right:8px; width:18px; height:18px; display:grid; place-items:center; border-radius:50%; background:var(--v5-success); color:var(--v5-on-brand); font-size:12px; }
+/* Entry tiles keep the shared 16px corner (01 §1.3 ladder); 已绑定 is the shared success NxTag in the tile (03 §3.8), no private dot or ring. */
+.security-providers :deep(.auth-provider) { position:relative; height:88px; min-height:88px; background:var(--v5-surface); gap:6px; }
 .security-phone { margin-top:0!important; border-radius:0 0 22px 22px!important; }
 .security-phone > view:first-child { margin-inline:-16px; padding-inline:16px!important; border-top:1px solid var(--v5-border); }
 .security-session-meta { font-family:var(--font-metric)!important; }
@@ -2009,7 +2007,6 @@ const dangerLabelStyle: CSSProperties = rowLabelStyle;
 .security-providers :deep([data-provider="Telegram"] .auth-provider__icon) { width:22px; height:22px; flex-basis:22px; }
 .security-providers :deep([data-provider="Telegram"] svg) { width:22px; height:22px; flex-shrink:0; transform:translateY(-1px); }
 .security-providers :deep([data-provider="Telegram"] path) { fill:var(--ui-telegram-brand); }
-.security-providers :deep(.auth-provider--linked)::before { content:""; position:absolute; z-index:1; top:11.5px; right:11.5px; width:11px; height:11px; background:var(--v5-on-brand); mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 5 4.5 9-9.5'/%3E%3C/svg%3E") center/contain no-repeat; }
 /* Square bottom corners only while the phone card is joined underneath; hidden phone change keeps the card fully rounded. */
 .security-credentials--joined { border-radius:22px 22px 0 0!important; }
 .security-danger { margin-top:var(--v5-space-8)!important; }
@@ -2051,8 +2048,7 @@ const dangerLabelStyle: CSSProperties = rowLabelStyle;
 <style scoped>
 .security-providers :deep(.third-party-auth) { margin-top:19px; }
 .security-providers :deep(.auth-provider-grid) { gap:var(--v5-space-2); }
-.security-providers :deep(.auth-provider__label) { font-size:var(--ui-type-list-title); line-height:var(--ui-type-list-title-lh); color:var(--v5-ink); }
-.security-providers :deep(.auth-provider--linked .auth-provider__status) { color:var(--v5-success-ink); line-height:16px; }
+.security-providers :deep(.auth-provider__label) { font:var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); color:var(--v5-ink); }
 </style>
 
 
