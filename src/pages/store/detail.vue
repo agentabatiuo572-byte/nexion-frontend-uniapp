@@ -743,7 +743,8 @@ function publishStickyCTA() {
       if(!allowed){
         const warming = promotionStatus.value === 'loading' && canPreviewPromotion(activity.value) && !!activity.value?.productNos.includes(product.value.id);
         const label = warming ? activity.value?.eligibility === 'SIGN_IN_REQUIRED' ? t.value.promotion.signIn : t.value.store.cardBuyNow : t.value.promotion.unavailable;
-        sticky.show({href:'/pages/store/detail?id='+encodeURIComponent(product.value.id),amount:`${priceText.value}`,amountSubtext:warming ? dailyEstimateLine.value : t.value.promotion.disabledNote,buttonLabel:label,disabled:true,showTabBar:false},stickyOwner);
+        // Unavailable: the reason sits above the disabled button, as out of stock does (03 §3.1, 04 §4.0).
+        sticky.show({href:'/pages/store/detail?id='+encodeURIComponent(product.value.id),amount:`${priceText.value}`,amountSubtext:warming ? dailyEstimateLine.value : undefined,note:warming ? undefined : t.value.promotion.disabledNote,buttonLabel:label,disabled:true,showTabBar:false},stickyOwner);
         return;
       }
       if(activity.value?.eligibility==='SIGN_IN_REQUIRED'){

@@ -31,7 +31,7 @@
    target that takes no layout), as far from the text above (13px plus that line's half-leading) as from the card bottom (16px). */
 .nx-card-link.promotion-link--end { display:flex; width:fit-content; margin-top:13px; }
 .promotion-actions { display:flex; flex-direction:column; gap:10px; margin-top:16px; }
-.promotion-notice { border-left:2px solid var(--v5-brand); padding:4px 0 4px 12px; font-size:var(--ui-type-list-subtitle); line-height:1.7; }
+.promotion-notice { padding:4px 0; font-size:var(--ui-type-list-subtitle); line-height:1.7; }
 .promotion-summary { display:flex; justify-content:space-between; gap:18px; padding:10px 0; font-size:var(--ui-type-list-subtitle); }
 .promotion-summary > * { min-width:0; overflow-wrap:break-word; }
 .promotion-summary > :last-child { text-align:right; }

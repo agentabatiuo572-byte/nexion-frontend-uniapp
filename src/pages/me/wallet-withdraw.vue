@@ -1859,11 +1859,12 @@ const switchHitStyle: CSSProperties = { minWidth: "56px", minHeight: "44px", mar
 .wd-bal { margin-top: 15px; padding: 16px 16px 14px; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }
 .wd-bal > .wd-k { padding-top: 3px; }
 .wd-bal__amt { display: block; margin-top: 4px; color: var(--v5-ink); font: 500 30px/36px var(--font-amount); letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.wd-locks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); }
+.wd-locks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .wd-locks__i { display: inline-flex; align-items: center; gap: 4px; }
 .wd-debt { display: flex; align-items: flex-start; gap: 6px; margin-top: 10px; color: var(--v5-ink-2); font: 400 12px/18px var(--font-v5); overflow-wrap: break-word; }
 .wd-debt svg { flex-shrink: 0; margin-top: 2px; color: var(--v5-warning-ink); }
-.wd-locks__v { color: var(--v5-ink-2); font: 500 12px/16px var(--font-metric); }
+/* Frozen amounts are inline figures in the auxiliary row: Inter 500, tabular digits (01 §1.2; 10 §10.1 辅助数值). */
+.wd-locks__v { color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); font-variant-numeric: tabular-nums; }
 .wd-stage { position: relative; margin-top: 12px; }
 .wd-aura { position: absolute; inset: -8px -6px; pointer-events: none; }
 .wd-aura > view { position: absolute; width: 180px; height: 140px; border-radius: 50%; filter: blur(42px); }

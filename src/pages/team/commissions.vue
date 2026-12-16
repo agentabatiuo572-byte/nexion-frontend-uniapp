@@ -102,17 +102,17 @@
                 <view v-for="code in eventCodes(e)" :key="code.label" class="commission-code"><text class="commission-code__label">{{ code.label }}</text><NxCodeValue class="commission-code__value" :value="code.value" :label="code.label" /></view>
               </view>
               <view class="text-right" style="max-width: 48%; overflow-wrap: break-word">
-                <text v-if="e.amountUSDT > 0" class="block nx-num-amount" :style="commissionAmountStyle(e, 'usdt')">{{ commissionAmountLabel(e) }}</text>
+                <text v-if="e.amountUSDT > 0" class="block nx-num-amount" :style="commissionAmountStyle(e, 'usdt')">{{ commissionAmountLabel(e) }}<text class="commission-unit">{{ '\u00A0' }}USDT</text></text>
                 <text v-if="e.amountNEX > 0" class="block nx-num-amount" :style="commissionAmountStyle(e, 'uvt')">{{ commissionNexLabel(e) }}<text :class="{ 'commission-uvt-unit': !(e.amountUSDT > 0) }">{{ '\u00A0' }}UVT</text></text>
-                <text v-if="e.status === 'cooling'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-warning-ink)', marginTop: '2px' }">{{ t.myRank.cooling }}</text>
-                <text v-else-if="e.status === 'unlocked'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-success-ink)', marginTop: '2px' }">{{ t.myRank.credited }}</text>
-                <text v-else-if="e.status === 'withdrawn'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-ink-3)', marginTop: '2px' }">{{ t.commissions.withdrawnTag }}</text>
-                <text v-else-if="e.status === 'frozen'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-warning-ink)', marginTop: '2px' }">{{ t.commissions.frozenTag }}</text>
-                <text v-else-if="e.status === 'reversed'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-danger)', marginTop: '2px' }">{{ t.commissions.reversedTag }}</text>
-                <text v-else-if="e.status === 'rejected'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-danger)', marginTop: '2px' }">{{ t.commissions.rejectedTag }}</text>
-                <text v-else-if="e.status === 'waiting_calculation'" class="block" style="font-size: 12px; color: var(--v5-warning-ink)">{{ t.directReferral.waitingCalculation }}</text>
-                <text v-else-if="e.status === 'recovery_pending'" class="block" style="font-size: 12px; color: var(--v5-warning-ink)">{{ t.directReferral.recoveryPending }}</text>
-                <text v-if="e.status === 'recovery_pending' && e.recoveryPendingUSDT !== undefined && e.recoveryPendingNEX !== undefined" class="block" style="font-size: 12px; color: var(--v5-warning-ink)">{{ fmt(t.directReferral.pendingAmounts, { usdt: visibility.mask(formatAmount(e.recoveryPendingUSDT)), nex: visibility.mask(formatAmount(e.recoveryPendingNEX)) }) }}</text>
+                <text v-if="e.status === 'cooling'" class="block commission-status" :style="{ color: 'var(--v5-warning-ink)' }">{{ t.myRank.cooling }}</text>
+                <text v-else-if="e.status === 'unlocked'" class="block commission-status" :style="{ color: 'var(--v5-success-ink)' }">{{ t.myRank.credited }}</text>
+                <text v-else-if="e.status === 'withdrawn'" class="block commission-status" :style="{ color: 'var(--v5-ink-3)' }">{{ t.commissions.withdrawnTag }}</text>
+                <text v-else-if="e.status === 'frozen'" class="block commission-status" :style="{ color: 'var(--v5-warning-ink)' }">{{ t.commissions.frozenTag }}</text>
+                <text v-else-if="e.status === 'reversed'" class="block commission-status" :style="{ color: 'var(--v5-danger)' }">{{ t.commissions.reversedTag }}</text>
+                <text v-else-if="e.status === 'rejected'" class="block commission-status" :style="{ color: 'var(--v5-danger)' }">{{ t.commissions.rejectedTag }}</text>
+                <text v-else-if="e.status === 'waiting_calculation'" class="block commission-status" style="color: var(--v5-warning-ink)">{{ t.directReferral.waitingCalculation }}</text>
+                <text v-else-if="e.status === 'recovery_pending'" class="block commission-status" style="color: var(--v5-warning-ink)">{{ t.directReferral.recoveryPending }}</text>
+                <text v-if="e.status === 'recovery_pending' && e.recoveryPendingUSDT !== undefined && e.recoveryPendingNEX !== undefined" class="block commission-status" style="color: var(--v5-warning-ink)">{{ fmt(t.directReferral.pendingAmounts, { usdt: visibility.mask(formatAmount(e.recoveryPendingUSDT)), nex: visibility.mask(formatAmount(e.recoveryPendingNEX)) }) }}</text>
               </view>
             </view>
             </view>
@@ -376,7 +376,8 @@ function eventCodes(e: CommissionEvent): { label: string; value: string }[] {
 
 // DESIGN 11.2-12: team reward rows write the currency as USDT, not $.
 function commissionAmountLabel(e: CommissionEvent): string {
-  const amount = `${visibility.mask(formatGroupedAmount(e.amountUSDT, "full"))}\u00A0USDT`;
+  // The unit is rendered after the label in the 12/16 auxiliary-figure role (01 §1.2: units of figures under 30px).
+  const amount = visibility.mask(formatGroupedAmount(e.amountUSDT, "full"));
   if (e.status === "reversed") return `−${amount}`;
   if (e.status === "frozen" || e.status === "rejected" || e.status === "recovery_pending") return amount;
   return `+${amount}`;
@@ -525,6 +526,9 @@ watch([filter, filterOptions, filterOptionsConfirmed], ([selected, options, conf
 /* UVT unit on a UVT main figure: UVT ink (01 §1.1.1 rule 4). */
 /* Units of figures under 30px use the auxiliary-figure role 12/16 (01 §1.2 amount composition). */
 .commission-uvt-unit { color: var(--v5-nex-ink); font-size: var(--ui-type-meta); line-height: var(--ui-type-meta-lh); font-weight: 500; }
+.commission-unit { color: var(--v5-ink-3); font-family: var(--font-v5); font-size: var(--ui-type-meta); line-height: var(--ui-type-meta-lh); font-weight: 500; }
+/* Row status under the amount: 12/16 status text in the 03 §3.8 colour (10 §10.1 辅助数值). */
+.commission-status { margin-top: 2px; font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .commission-event-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .commission-event-title__name { min-width: 0; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap: break-word; }
 .reward-income-event { align-items: center; }

@@ -988,8 +988,8 @@ useDialogA11y(computed(() => rulesOpen.value), ".trs-root", () => { rulesOpen.va
 .trial-earned { display:flex;flex-direction:column;align-items:center;margin-top:24px;padding:0 16px;text-align:center; }
 .trial-earned__label { color:var(--v5-ink-3);font:400 var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
 .trial-earned__amount { display:flex;align-items:baseline;justify-content:center;gap:6px;margin-top:4px; }
-.trial-earned__unit { color:var(--v5-ink-3);font:500 15px/20px var(--font-v5); }
-.trial-earned__uvt { margin-top:8px;color:var(--v5-nex-ink);font:500 15px/20px var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap; }
+.trial-earned__unit { color:var(--v5-ink-3);font:var(--ui-type-card-figure-weight) max(12px, calc(var(--ui-type-wallet-amount) * .4))/var(--ui-type-meta-lh) var(--font-v5); }
+.trial-earned__uvt { margin-top:8px;color:var(--v5-nex-ink);font:var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap; }
 .trial-earned__uvt-after { color:var(--v5-ink-3);font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);white-space:nowrap; }
 .trial-earned__note { margin-top:4px;color:var(--v5-ink-3);font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .trial-dim { color:var(--v5-ink-3); }
