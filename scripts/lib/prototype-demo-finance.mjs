@@ -1,5 +1,6 @@
 // Isolated loopback financial models. No real network or financial submissions.
 import { accountDeletionWallet, demoDeletionHistory } from './prototype-demo-account.mjs';
+import { demoH4Account } from './prototype-demo-events.mjs';
 import { demoPaymentScenario } from './prototype-demo-payment-mode.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { demoBankWithdrawalIntent, demoWithdrawalFacts, demoWithdrawalUser } from './prototype-demo-secondary.mjs';
@@ -63,16 +64,17 @@ export function demoPayoutAddresses(state, now = Date.now(), user = demoWithdraw
   return Object.values({ ...defaults, ...state.bankDemoByUser?.[user]?.addresses }).map(row => ({ ...row, changePending: Date.parse(row.effectiveAt) > now }));
 }
 export function demoWithdrawalPolicy(state, facts) {
+  const launch = state.launchPreview === true;
   const j1Closed = state.bankAvailabilityState === 'j1-closed';
   const configuredNetworks = demoWithdrawalNetworks(state);
   const policy = {
     minAmount: minWithdrawal, dailyLimitCount: facts.dailyLimitCount, balanceMaxRatio: facts.balanceMaxRatio,
     // The launch config closes the small-amount fast lane (threshold 0): every USDT withdrawal goes to review.
-    smallAmountThresholdUsd: state.withdrawReviewState === 'legacy-fast-pass' ? 100 : 0, strongReviewThresholdUsdt: 5000, payoutSlaHours: 24,
+    smallAmountThresholdUsd: state.withdrawReviewState === 'legacy-fast-pass' ? 100 : 0, strongReviewThresholdUsdt: launch ? 500 : 5000, payoutSlaHours: 24,
     // The withdrawal policy contract requires a fee field for the inactive network.
-    networkConfirmFeeUsd: { trc20: 1, bep20: state.withdrawQuoteState === 'net-zero' ? minWithdrawal : 1, erc20: 1 }, nexFeeOffsetRate: .1,
-    // 'hold' turns on the compliance review with its 7-day window for amounts above 1 (the policy contract needs a threshold > 0).
-    cooldownDays: 7, complianceHoldEnabled: state.withdrawReviewState === 'hold',
+    networkConfirmFeeUsd: { trc20: 1, bep20: state.withdrawQuoteState === 'net-zero' ? minWithdrawal : 1, erc20: 1 }, nexFeeOffsetRate: launch ? .12 : .1,
+    // K3 holds use the H1 cooldown even when the separate compliance switch is off.
+    cooldownDays: launch ? 3 : 7, complianceHoldEnabled: state.withdrawReviewState === 'hold',
     complianceReviewThresholdUsdt: state.withdrawReviewState === 'hold' ? 1 : 1000, withdrawalEnabled: !j1Closed, enabledNetworks: j1Closed ? [] : configuredNetworks,
     currentPhase: 'P1', currentMonth: 1, gateSource: 'J1', source: 'D5+H1',
   };
@@ -90,14 +92,24 @@ export function demoWithdrawalPolicy(state, facts) {
   return { ...policy, policyVersion };
 }
 
-// The fixture models passing K3 and low K4. Non-fast orders go to manual review.
-function demoWithdrawalRisk(policy, chain, amount) {
+// LC2 K3 rules share priority. Severity wins, then the higher rule ID. Include this request in the 24h window.
+function launchWithdrawalRule(state, withdrawals, now, amount) {
+  if (['low', 'blacklist', 'blacklisted'].includes(state.withdrawAddressReputation)) return { route: 'freeze', id: 'WR-CF0004' };
+  const recent = withdrawals.filter(row => Date.parse(row.createdAt) >= now - day);
+  const totalMicros = recent.reduce((sum, row) => sum + Math.round(row.amount * 1e6), Math.round(amount * 1e6));
+  if (recent.length + 1 > 3 || totalMicros > 5000 * 1e6) return { route: 'manual', id: 'WR-CF0002' };
+  if (amount >= 500) return { route: 'manual', id: 'WR-CF0001' };
+  if (now - demoH4Account(state, now).createdAt < 7 * day) return { route: 'delay', id: 'WR-CF0003' };
+  return null;
+}
+
+function demoWithdrawalRisk(policy, chain, amount, k3) {
   const complianceReviewRequired = policy.complianceHoldEnabled && demoUsdtWithdrawalNetworks.includes(chain);
   const complianceHoldApplies = complianceReviewRequired && policy.cooldownDays > 0 && amount > policy.complianceReviewThresholdUsdt;
   const complianceHoldDays = complianceHoldApplies ? policy.cooldownDays : 0;
   const strongReview = amount >= policy.strongReviewThresholdUsdt;
   const smallAmountEligible = amount <= policy.smallAmountThresholdUsd;
-  const fastLaneApplied = smallAmountEligible && !strongReview && !complianceReviewRequired;
+  const fastLaneApplied = smallAmountEligible && !strongReview && !complianceReviewRequired && !k3;
   return { complianceReviewRequired, complianceHoldApplies, complianceHoldDays, strongReview, smallAmountEligible, fastLaneApplied };
 }
 
@@ -115,8 +127,10 @@ function demoWithdrawalEligibility(state, input, now, facts, policy, user) {
   }
 
   const payout = demoPayoutAddresses(state, now, user).find(row => row.network === chain && row.status === 'ACTIVE');
-  const { strongReview, fastLaneApplied, complianceReviewRequired, complianceHoldApplies, complianceHoldDays } = demoWithdrawalRisk(policy, chain, amount);
+  const k3 = state.launchPreview === true ? launchWithdrawalRule(state, facts.withdrawals, now, amount) : null;
+  const { strongReview, fastLaneApplied, complianceReviewRequired, complianceHoldApplies, complianceHoldDays } = demoWithdrawalRisk(policy, chain, amount, k3);
   const riskReasons = [];
+  if (k3) riskReasons.push('K3_ROUTE:' + k3.route);
   if (complianceReviewRequired) riskReasons.push('H1_COMPLIANCE_REVIEW_REQUIRED');
   if (strongReview) riskReasons.push('A3_STRONG_REVIEW_THRESHOLD');
   let rejection;
@@ -135,9 +149,9 @@ function demoWithdrawalEligibility(state, input, now, facts, policy, user) {
   const quote = typeof input?.useNexFeeOffset === 'boolean'
     ? wireWithdrawalQuote(withdrawalFeeBreakdown({ amount, network: chain, offset: input.useNexFeeOffset }, policy,
       demoWithdrawalQuoteNex(state, now))) : undefined;
-  return { rejection, view: { ...base, complianceReviewRequired, complianceHoldApplies, complianceHoldDays,
+  return { rejection, k3, view: { ...base, complianceReviewRequired, complianceHoldApplies, complianceHoldDays,
     canSubmit: !rejection && (!quote || Number(quote.netReceive) > 0), quote,
-    maxWithdrawableUsdt: facts.maxWithdrawableUsdt, route: fastLaneApplied ? 'pass' : 'manual', riskReasons,
+    maxWithdrawableUsdt: facts.maxWithdrawableUsdt, route: k3?.route ?? (fastLaneApplied ? 'pass' : 'manual'), riskReasons,
     fastLaneApplied, waivedGates: fastLaneApplied ? ['first-withdrawal-review'] : [], dailyLimitReached,
   } };
 }
@@ -161,22 +175,24 @@ function wireWithdrawalQuote({ networkFee, nexBurned, netReceive }) {
   return { networkFee: networkFee.toFixed(6), nexBurned: nexBurned.toFixed(6), netReceive: netReceive.toFixed(6) };
 }
 
-function createWithdrawalReceipt(frozen, policy, createdAt, fees, withdrawalNo) {
+function createWithdrawalReceipt(frozen, policy, createdAt, fees, withdrawalNo, k3) {
   const { amount, network: chain, policyVersion, offset: useNexFeeOffset } = frozen;
   const { networkFee, nexBurned, feeWaived, actualFee, netReceive } = fees;
-  const { fastLaneApplied, strongReview, ...risk } = demoWithdrawalRisk(policy, chain, amount);
-  const holdAt = createdAt + risk.complianceHoldDays * day;
+  const { fastLaneApplied, strongReview, ...risk } = demoWithdrawalRisk(policy, chain, amount, k3);
+  const k3Hold = k3?.route === 'freeze' || k3?.route === 'delay';
+  const holdAt = createdAt + (k3Hold ? policy.cooldownDays : risk.complianceHoldDays) * day;
   return {
     withdrawalNo, amount, chain,
-    status: fastLaneApplied ? 'PENDING_CHAIN' : risk.complianceHoldApplies ? 'EXTENDED_HOLD' : 'REVIEW_PENDING',
+    status: k3?.route === 'freeze' ? 'FROZEN' : fastLaneApplied ? 'PENDING_CHAIN'
+      : k3Hold || risk.complianceHoldApplies ? 'EXTENDED_HOLD' : 'REVIEW_PENDING',
     holdUntil: new Date(holdAt).toISOString(),
     payoutDueAt: new Date(holdAt + policy.payoutSlaHours * 3600000).toISOString(),
     networkConfirmUsd: networkFee, networkFee, penaltyFeeRate: 0, penaltyFee: 0, grossFee: networkFee,
     nexBurned, feeWaived, penaltyFeeWaived: 0, networkFeeWaived: feeWaived,
     actualPenaltyFee: 0, actualNetworkFee: actualFee, actualFee, netReceive,
     policyVersion, useNexFeeOffset, ...risk, strongReview, strongReviewRequired: strongReview,
-    riskRoute: fastLaneApplied ? 'fast-pass' : strongReview ? 'strong-review' : 'manual',
-    k3RiskRoute: 'pass', k4Priority: 'low', riskRuleId: null, idSource: 'server',
+    riskRoute: k3Hold ? k3.route : fastLaneApplied ? 'fast-pass' : strongReview ? 'strong-review' : 'manual',
+    k3RiskRoute: k3?.route ?? 'pass', k4Priority: 'low', riskRuleId: k3?.id ?? null, idSource: 'server',
   };
 }
 
@@ -220,7 +236,7 @@ export function submitDemoWithdrawal(state, user, frozen) {
   }
   if (demoBankWithdrawalIntent(state, now, user)) return reject(409, 'BANK_WITHDRAWAL_UNRESOLVED_INTENT');
 
-  const { rejection } = demoWithdrawalEligibility(state, {
+  const { rejection, k3 } = demoWithdrawalEligibility(state, {
     amount: frozen.amount, chain: frozen.network, address: frozen.address,
   }, now, facts, policy, user);
   if (rejection) return reject(rejection === 'WITHDRAWAL_MIN_AMOUNT_NOT_MET' ? 422 : 409, rejection);
@@ -232,7 +248,7 @@ export function submitDemoWithdrawal(state, user, frozen) {
     return reject(409, 'WITHDRAWAL_QUOTE_CHANGED', { policyVersion: policy.policyVersion, quote });
   }
   if (fees.netReceive <= 0) return reject(422, 'WITHDRAWAL_NET_AMOUNT_INVALID');
-  const receipt = createWithdrawalReceipt(frozen, policy, now, fees, 'WD-B34-DEMO-' + randomUUID());
+  const receipt = createWithdrawalReceipt(frozen, policy, now, fees, 'WD-B34-DEMO-' + randomUUID(), k3);
   reserve(state, receipt, now);
   recordWithdrawal(state, user, receipt, frozen.address, now);
   return { status: 200, receipt };
