@@ -5297,9 +5297,13 @@ useAutoRecovery({
   retryNotBefore: createCommandRetryNotBefore,
   repeatMs: 30_000,
 });
-// The same read-only quote recovery the page runs by itself (useAutoRecovery below), started by 重新加载 or a pull.
+// The read-only quote recovery the page runs by itself (useAutoRecovery below), 重新加载 and a pull share one read in flight:
+// a pull reaches both this page's recovery and the auto recovery, and must still send one quote (03 §3.5.2).
+let tradeinEligibilityRead: Promise<boolean> | null = null;
 function reloadTradeinEligibility() {
-  return resumePendingRemoteTradein(captureCheckoutRoute(), { navigate: !verifiedCheckoutTradein.value, readOnly: true });
+  tradeinEligibilityRead ??= resumePendingRemoteTradein(captureCheckoutRoute(), { navigate: !verifiedCheckoutTradein.value, readOnly: true })
+    .finally(() => { tradeinEligibilityRead = null; });
+  return tradeinEligibilityRead;
 }
 let releaseCheckoutCommandPull = () => {};
 function recoverCheckoutCommands() {
@@ -5366,7 +5370,7 @@ useAutoRecovery({
     && !unpaidTradein.value && !tradeinReviewRefusal.value
     && !(verifiedCheckoutTradein.value && orders.remoteListDenied)
     && !serverOrderRecovery.value && !purchasePayment.state.open && !checkoutLeaving.value,
-  retry: () => resumePendingRemoteTradein(captureCheckoutRoute(), { navigate: !verifiedCheckoutTradein.value, readOnly: true }),
+  retry: reloadTradeinEligibility,
   retryNotBefore: () => {
     const quote = tradeinQuoteAccess.value;
     const command = tradeinCommandAccess.value;
