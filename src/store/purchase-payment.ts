@@ -43,7 +43,7 @@ export type PurchasePaymentReadDenial = {
   cause: unknown; source?: string; accountKey: string; kind: PurchaseKind;
   orderNo?: string; claimNo?: string; intentNo?: string; commandKey?: string;
   network?: string;
-  recoverQuote?: () => Promise<boolean>;
+  recoverQuote?: () => Promise<boolean | 'tradein-source-conflict'>;
 };
 export interface PurchasePaymentAccess {
   canAccess?: (phase: AccessPhase, method: PurchaseMethod) => PaymentAccess;
@@ -2053,13 +2053,19 @@ function enforceDenial(cause = activeDenial()?.cause, deniedPath?: string) {
   const source = deniedPath ?? deniedSource(activeReadScope)?.path;
   const method = state.method;
   const expected = context;
-  const recoverQuote = source === QUOTES && method !== 'WALLET' && expected ? async () => {
+  const recoverQuote: PurchasePaymentReadDenial['recoverQuote'] = source === QUOTES && method !== 'WALLET' && expected ? async () => {
     const scope = fingerprint(expected);
     const current = () => accountKey === account() && useApp().accountBindingEpoch === binding
       && (expected.scopeCurrent?.() ?? true);
     try {
-      await readOriginal(QUOTES, scope, () => readExternalQuote(expected, method), current, true, 'POST');
-      return current() && !deniedSource(scope);
+      // A precise version refusal answers the permission check. Let readOriginal clear the old denial.
+      const result = await readOriginal(QUOTES, scope, () => readExternalQuote(expected, method).catch(error => {
+        if (expected.kind === 'TRADE_IN' && isApiRefusal(error, 409, 'TRADEIN_SOURCE_VERSION_CONFLICT')
+            && !asApiError(error).purchaseIntentNo) return 'tradein-source-conflict' as const;
+        throw error;
+      }), current, true, 'POST');
+      if (!current() || deniedSource(scope)) return false;
+      return result === 'tradein-source-conflict' ? result : true;
     } catch { return false; }
   } : undefined;
   const denial: PurchasePaymentReadDenial = {
