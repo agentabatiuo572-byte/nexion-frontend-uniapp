@@ -1107,10 +1107,15 @@ async function refreshTrialDue(expected: PurchasePaymentContext, method: Purchas
   if (!acceptQuoteContext(check, expected)) return false;
   return canOperate('topup', method);
 }
+/** Both fleet reads and confirmed commerce receipts update the same balance, not the payment permit. */
+export function purchaseWalletBalanceKnown(): boolean {
+  const app = useApp();
+  return Number.isFinite(app.user.usdtBalance) && (app.remoteFleetHasSnapshot || app.remoteWalletReceiptHasSnapshot);
+}
 /** The shortfall against the current wallet balance, as the wallet row's 去充值 shows it; null while the balance is unread. */
 function walletShortfall(): number | null {
   const app = useApp(), amount = topupAmount();
-  if (!Number.isFinite(app.user.usdtBalance) || !app.remoteFleetHasSnapshot) return null;
+  if (!purchaseWalletBalanceKnown()) return null;
   return amount > 0 ? Math.max(0, amount - app.user.usdtBalance) : 0;
 }
 /** 为本次购买充值: the top-up home with the purchase context. A network fixed by the payment sheet goes with a one-time entry
