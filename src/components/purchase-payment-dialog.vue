@@ -38,7 +38,7 @@
           <view class="pp-prod">
             <image v-if="s.image" class="pp-prod__img" :src="s.image" mode="aspectFit" aria-hidden="true" />
             <view class="pp-prod__text"><text class="pp-prod__name">{{ s.summary }}</text><text v-if="s.orderNo" class="pp-prod__meta">{{ copy.orderNo }} <text class="pp-mono">{{ s.orderNo }}</text></text></view>
-            <CheckoutAmount class="pp-prod__amt" :value="s.amount" currency="USD" :precision="walletQuotePrecision" />
+            <CheckoutAmount class="pp-prod__amt" :value="walletDue" currency="USD" :precision="walletQuotePrecision" />
           </view>
           <text class="pp-label">{{ copy.methodLabel }}</text>
           <view class="pp-opts" role="radiogroup" :aria-label="copy.methodLabel" @keydown.down.prevent="moveFocus(1)" @keydown.right.prevent="moveFocus(1)" @keydown.up.prevent="moveFocus(-1)" @keydown.left.prevent="moveFocus(-1)">
@@ -104,7 +104,7 @@
           <text class="pp-total__k">{{ orderTopupNet ? copy.payable : copy.total }}</text>
           <!-- Bank card amounts use $; USDT only on the wallet and USDT paths. -->
           <!-- The order top-up network step shows the exact amount due, as the top-up and confirm pages do (review F08). -->
-          <CheckoutAmount class="pp-total__v" :value="orderTopupNet ? payment.topupAmount() : s.step === 'methods' ? s.amount : s.quote?.totalUsdt ?? null" :currency="s.step === 'bank' ? 'USD' : 'USDT'" :precision="orderTopupNet ? 'full' : s.step === 'methods' ? walletQuotePrecision : 2" />
+          <CheckoutAmount class="pp-total__v" :value="orderTopupNet ? payment.topupAmount() : s.step === 'methods' ? walletDue : s.quote?.totalUsdt ?? null" :currency="s.step === 'bank' ? 'USD' : 'USDT'" :precision="orderTopupNet ? 'full' : s.step === 'methods' ? walletQuotePrecision : 2" />
         </view>
         <!-- An ordinary order's USDT goes to the balance first: no quote, fees or confirmation here (plan C.4). -->
         <!-- 确认支付 grey on the methods step: its own reason above it (03 §3.1). -->
