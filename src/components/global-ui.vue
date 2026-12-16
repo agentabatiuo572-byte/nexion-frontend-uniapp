@@ -219,7 +219,7 @@ useDialogA11y(computed(() => ui.netError.visible), ".nx-mask--neterr", undefined
 .nx-modal__dec { color: var(--v5-ink-3); }
 /* Under 30px an amount's unit is the 辅助数值 role (01 §1.2). */
 .nx-modal__unit { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); letter-spacing: 0; }
-.nx-modal__glyph { display: grid; place-items: center; width: 56px; height: 56px; margin: 0 auto; border-radius: 50%; background: var(--v5-brand-soft); color: var(--v5-brand); }
+.nx-modal__glyph { display: grid; place-items: center; width: 56px; height: 56px; margin: 0 auto; border-radius: 50%; background: color-mix(in srgb, var(--v5-brand) 14%, transparent); color: var(--v5-brand); }
 .nx-modal__glyph--warn { background: color-mix(in srgb, var(--v5-warning) 14%, transparent); color: var(--v5-warning); }
 .nx-modal__glyph--danger { background: color-mix(in srgb, var(--v5-danger) 14%, transparent); color: var(--v5-danger); }
 .nx-modal__glyph--success { background: color-mix(in srgb, var(--v5-success) 14%, transparent); color: var(--v5-success); }

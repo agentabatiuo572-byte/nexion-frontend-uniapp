@@ -382,7 +382,8 @@
           <text v-else-if="trayNotice || trialConversionMode" id="checkout-tray-note" class="nx-tray-note w-full" :role="trayNotice ? 'status' : undefined">{{ trayNotice || purchaseCopy.coTrialNotice }}</text>
           <!-- An unpaid full-price order for the device now on trial (R13): no total to pay here; the way on is the trial credit. -->
           <NxButton v-if="ownTrialOrderExit" variant="primary" :label="t.store.buyWithTrialCredit" @click="openOwnTrialPurchase"><text>{{ t.store.buyWithTrialCredit }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
-          <view v-if="!ownTrialOrderExit" class="checkout-sticky-copy nx-tray-copy"><view v-if="trialQuoteLoading || (trialWaitLoading && trialQuoteScreenUnavailable)" class="checkout-skeleton checkout-skeleton--tray" aria-hidden="true" /><CheckoutAmount v-else class="checkout-total" :value="shownConfirmationTotal" :currency="shownTrialDueBelowCent ? 'USDT' : 'USD'" :precision="tradeinQuotePrecision" :below-cent="shownTrialDueBelowCent" /><text class="checkout-product-meta">{{ shownTrialDueCeilingOnly ? purchaseCopy.dueCeiling : flowCopy.paymentTotal }}<text v-if="trialPreviousTotal" class="checkout-total-was">{{ trialPreviousTotal }}</text></text></view>
+          <!-- A ceiling ("at most") reads label first, then the amount it caps; the plain total keeps the amount over its caption. -->
+          <view v-if="!ownTrialOrderExit" class="checkout-sticky-copy nx-tray-copy"><text v-if="shownTrialDueCeilingOnly" class="checkout-product-meta checkout-product-meta--lead">{{ purchaseCopy.dueCeiling }}<text v-if="trialPreviousTotal" class="checkout-total-was">{{ trialPreviousTotal }}</text></text><view v-if="trialQuoteLoading || (trialWaitLoading && trialQuoteScreenUnavailable)" class="checkout-skeleton checkout-skeleton--tray" aria-hidden="true" /><CheckoutAmount v-else class="checkout-total" :value="shownConfirmationTotal" :currency="shownTrialDueBelowCent ? 'USDT' : 'USD'" :precision="tradeinQuotePrecision" :below-cent="shownTrialDueBelowCent" /><text v-if="!shownTrialDueCeilingOnly" class="checkout-product-meta">{{ flowCopy.paymentTotal }}<text v-if="trialPreviousTotal" class="checkout-total-was">{{ trialPreviousTotal }}</text></text></view>
           <NxButton v-if="!ownTrialOrderExit" variant="primary" :disabled="trayDisabled || quantitySwitching || reAddingTradein || paymentFlowBusy || checkoutLeaving" :busy="trayBusy || trialWaitLoading || checkoutWalletRefreshing || quantitySwitching || reAddingTradein || paymentFlowBusy || checkoutLeaving" :label="trayLabel" :aria-describedby="!multiTrialCheckout && (trayNotice || trialConversionMode) ? 'checkout-tray-note' : voucherPurchaseBlocked && voucherDeniedText ? 'checkout-voucher-denied' : undefined" @click="submitReview" />
         </template>
       </view>
@@ -6400,6 +6401,7 @@ const doneBtnStyle: CSSProperties = {
 .checkout-product-copy { min-width:0; }
 .checkout-product-name { display:block; font:var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap:break-word; }
 .checkout-product-meta { display:block; margin-top:2px; font:400 var(--ui-type-list-subtitle)/18px var(--font-v5); color:var(--v5-ink-3); }
+.checkout-product-meta--lead { margin:0 0 2px; }
 .checkout-product .checkout-product-meta { margin-top:var(--v5-space-1); line-height:var(--ui-type-list-subtitle-lh); overflow-wrap:break-word; }
 .checkout-product-price { display:block; margin-top:var(--v5-space-2); font-size:var(--ui-type-list-title); line-height:var(--ui-type-list-title-lh); }
 .checkout-product-price :deep(.checkout-amount__symbol) { font-size:max(12px, .55em); }
@@ -6451,6 +6453,8 @@ button.checkout-quantity-button::after {border:0;}
 .checkout-fee--noted { min-height:0; border-top:0; }
 .checkout-fee--noted + .checkout-fees-note { margin-top:2px; }
 .checkout-fee--total > text,.checkout-fee--total > uni-text { font-weight:500; }
+/* The total's label is a field label like the rows above it (ink-3, checkout-row.vue); the amount keeps the main ink. */
+.checkout-fee--total > text:first-child,.checkout-fee--total > uni-text:first-child { color:var(--v5-ink-3); }
 .checkout-fee--total :deep(.tabular-nums) { font-size:18px !important; }
 .checkout-note { display:block; margin:var(--v5-space-3) 2px 0; font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color:var(--v5-ink-3); }
 .checkout-trial-credit { display:flex; justify-content:space-between; align-items:baseline; gap:var(--v5-space-3); margin-top:var(--v5-space-3); padding:var(--v5-space-3) var(--v5-space-4); border-radius:var(--v5-radius-m); background:color-mix(in srgb, var(--v5-brand) 10%, transparent); font-size:var(--ui-type-list-subtitle); line-height:var(--ui-type-list-subtitle-lh); font-weight:400; color:var(--v5-ink-3); }

@@ -50,7 +50,7 @@
         <view v-else class="rb-skel">
           <text class="nx-sr-only">{{ copy.addressLoading }}</text>
           <view class="rb-skel-bar rb-skel-bar--label" aria-hidden="true" />
-          <view class="nx-glass-card" :style="currentCardStyle" aria-hidden="true"><view class="rb-skel-bar rb-skel-bar--addr" /><view class="rb-skel-bar rb-skel-bar--meta" /></view>
+          <view class="rb-current" aria-hidden="true"><view class="rb-skel-bar rb-skel-bar--addr" /><view class="rb-skel-bar rb-skel-bar--meta" /></view>
         </view>
         <text v-if="otpError && !cooldownRefused" class="block nx-rebind-refusal" :style="errorTextStyle">{{ otpError }}</text>
       </view>
@@ -155,7 +155,7 @@
         </view>
 
         <text class="rb-k" style="margin-top: 16px">{{ t.addrRebind.currentLabel }}</text>
-        <view class="nx-glass-card" :style="currentCardStyle">
+        <view class="rb-current">
           <view class="flex items-center" style="gap: 8px">
             <text class="font-mono flex-1 min-w-0" style="font-size: 13px; color: var(--v5-ink); white-space: nowrap">{{ maskAddressMid(current?.address ?? '') }}</text>
             <view v-if="current?.source === 'migrated'" class="shrink-0 grid place-items-center" :style="migratedBadgeStyle">
@@ -1056,11 +1056,6 @@ const blockBoxStyle: CSSProperties = {
   background: "color-mix(in srgb, var(--v5-warning) 8%, transparent)",
   gap: "8px",
 };
-const currentCardStyle: CSSProperties = { boxShadow: "var(--nx-glass-edge)",
-  padding: "12px",
-  borderRadius: "var(--nx-glass-radius)",
-  background: "var(--nx-glass-fill)",
-};
 const migratedBadgeStyle: CSSProperties = {
   padding: "3px 8px",
   borderRadius: "999px",
@@ -1130,6 +1125,9 @@ const successRowValStyle: CSSProperties = {
 <style scoped>
 /* P-45 address: network radio rows, address well with paste, plain safety note, fixed actions. */
 .rb-nets-wrap { margin-top: 15px; }
+/* The current address is a content card: solid surface, the light theme's soft shadow (01 §1.1.2 纯色). */
+.rb-current { padding: 12px; border-radius: var(--ui-radius-surface); background: var(--v5-surface); }
+[data-theme="light"] .rb-current { box-shadow: var(--v5-glass-shadow); }
 .rb-k { display: block; margin: 0 4px 8px; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .rb-nets { display: flex; flex-direction: column; gap: 8px; }
 .rb-net { position: relative; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 0 16px; box-sizing: border-box; border-radius: var(--v5-radius-m); background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); cursor: pointer; transition: transform 120ms cubic-bezier(.2,.8,.2,1); }
