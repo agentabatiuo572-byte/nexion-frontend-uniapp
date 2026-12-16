@@ -38,6 +38,8 @@ const meEntryDots=createMeEntryDotsFixture(state);
 if(process.env.DEMO_STATE_FILE){
   const saved=JSON.parse(await readFile(process.env.DEMO_STATE_FILE,'utf8')).state;
   Object.assign(state,saved,{walletLegacySeed:saved.walletLegacySeed??!saved.walletMovements});
+  // Legacy snapshots put unscoped trade-in receipts in the general promotion command table.
+  for(const [key,entry] of Object.entries(state.commands??{}))if(entry.operation==='tradeinSubmit')delete state.commands[key];
   restoreSupportConversationNumbers(state);
   for(const assignment of Object.values(saved.cancelledReplacementAssignments??{})){
     for(const task of assignment.recentTasks){
@@ -61,11 +63,11 @@ seedDemoDayOneClaim(state,previewSelectedAccountId(state),startedAt);
 seedLongBankOrder(state,startedAt,unreservedBankQuote);
 let locale='zh';
 demoFleetFacts(new URL('http://127.0.0.1:'+port),locale,state);
-// Purchases need the payment PIN and order commands, so the preview models them
-// unless DEMO_CHECKOUT_FLOW=0.
+// Wallet trade-ins and PIN verification stay together even when order checkout is disabled.
 // Continue from an imported epoch, so the first scenario change never reuses it.
 let scenarioEpoch=state.scenarioEpoch??0;
-const checkoutFlow=process.env.DEMO_CHECKOUT_FLOW!=='0'?createCheckoutFlowFixture(state,()=>locale,meEntryDots.orderProjection):null;
+const walletFlow=createCheckoutFlowFixture(state,()=>locale,meEntryDots.orderProjection);
+const checkoutFlow=process.env.DEMO_CHECKOUT_FLOW!=='0'?walletFlow:null;
 const fixtureFor=(url,request)=>{
   if(['/api/app/team/quota','/api/store/purchase-eligibility'].includes(url.pathname))checkoutFlow?.observePayments();
   return demoPromotionResponse(url,request.method(),demoFixture(url,locale,state,{
@@ -407,7 +409,7 @@ const server=http.createServer(async(req,res)=>{
         }
         if(update.reset||scenarioChange){
           state.scenarioEpoch=++scenarioEpoch;
-          checkoutFlow?.syncScenario();
+          walletFlow.syncScenario();
           trialLifecycle.reset();
           tradeinRecoverySeed=undefined;
           delete state.tradeinRecoveryState;
@@ -569,6 +571,11 @@ const server=http.createServer(async(req,res)=>{
     if(/^\/(api|auth)\//.test(url.pathname)) {
       const page=req.headers['x-preview-scenario'];
       if(page&&page!==scenarioId())return refuseStale();
+      if(['/api/app/trade-in/quote','/api/app/trade-in/eligibility','/api/app/trade-in/capacity-quote'].includes(url.pathname)){
+        const buyer=previewAccountId(state,req.headers);
+        if(!buyer)return sendJson(res,{code:401,message:'AUTH_REQUIRED',data:null},401);
+        if(buyer!==demoPurchasingAccountId(state))return sendJson(res,{code:403,message:'PREVIEW_PURCHASE_ACCOUNT_REQUIRED',data:null},403);
+      }
       if((url.pathname==='/api/legal/risk-disclosure/current'||url.pathname==='/api/legal/risk-disclosure/acknowledgment'
         ||(req.method==='GET'&&(url.pathname==='/api/store/catalog'||url.pathname==='/api/store/purchase-eligibility'))
         ||url.pathname==='/api/stakes'||url.pathname==='/api/stakes/open-status')
@@ -598,10 +605,11 @@ const server=http.createServer(async(req,res)=>{
         const data=meEntryDots.cancelOrder(previewAccountId(state,req.headers),req.headers['idempotency-key']);
         return sendJson(res,{code:0,message:'OK',data});
       }
-      if(checkoutFlow?.handles(url.pathname)){
+      if(walletFlow.handlesWallet(url.pathname)||checkoutFlow?.handles(url.pathname)
+        ||(req.method==='GET'&&url.pathname==='/api/orders'&&previewAccountId(state,req.headers)!==demoPurchasingAccountId(state))){
         let raw='';for await(const chunk of req)raw+=chunk;
         if(staleWrite())return refuseStale();
-        const response=await checkoutFlow.handle(url,{method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>raw?JSON.parse(raw):{}});
+        const response=await walletFlow.handle(url,{method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>raw?JSON.parse(raw):{}});
         if(response.drop){res.destroy();return;}
         const data=response.status===200?demoPromotionResponse(url,req.method,response.data,state):response.data;
         const trialSuccess=response.status===200&&(url.pathname==='/api/trial/convert'
