@@ -2330,7 +2330,7 @@ export const id: Messages = {
   deactivateSheet: {
     title: "Perangkat sedang menjalankan tugas",
     desc: "{name} sedang menjalankan tugas inferensi AI — pilih cara menonaktifkan",
-    taskRewardLine: "{client} · hadiah +${amount}",
+    taskRewardLine: "{client} · hadiah +{amount}\u00A0USDT",
     etaRemaining: "Sisa {eta}",
     waitCta: "Nonaktif setelah tugas selesai",
     forceCta: "Nonaktifkan sekarang",

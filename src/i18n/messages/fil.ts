@@ -2330,7 +2330,7 @@ export const fil: Messages = {
   deactivateSheet: {
     title: "May tumatakbong task ang device",
     desc: "May AI inference task na tumatakbo sa {name} — piliin kung paano ide-deactivate",
-    taskRewardLine: "{client} · reward +${amount}",
+    taskRewardLine: "{client} · reward +{amount}\u00A0USDT",
     etaRemaining: "{eta} natitira",
     waitCta: "Auto-deactivate pagkatapos ng task",
     forceCta: "I-deactivate ngayon",

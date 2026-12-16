@@ -2330,7 +2330,7 @@ export const ms: Messages = {
   deactivateSheet: {
     title: "Peranti sedang menjalankan tugasan",
     desc: "{name} mempunyai tugasan inferens AI yang sedang berjalan — pilih cara menyahaktifkan",
-    taskRewardLine: "{client} · ganjaran +${amount}",
+    taskRewardLine: "{client} · ganjaran +{amount}\u00A0USDT",
     etaRemaining: "{eta} lagi",
     waitCta: "Nyahaktif selepas tugasan selesai",
     forceCta: "Nyahaktif sekarang",

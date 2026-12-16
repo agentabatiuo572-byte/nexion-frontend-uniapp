@@ -2342,7 +2342,7 @@ export const ru: RuMessages = {
   deactivateSheet: {
     title: "Устройство выполняет задачу",
     desc: "{name}: идёт задача AI-инференса — выберите способ отключения",
-    taskRewardLine: "{client} · награда +${amount}",
+    taskRewardLine: "{client} · награда +{amount}\u00A0USDT",
     etaRemaining: "Осталось {eta}",
     waitCta: "Отключить после задачи",
     forceCta: "Отключить сейчас",
