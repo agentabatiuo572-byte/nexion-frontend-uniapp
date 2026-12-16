@@ -225,15 +225,17 @@ export function demoWithdrawalFacts(state,now=Date.now(),user=demoWithdrawalUser
   const withdrawals=demoWithdrawals(state,now,user);
   const wallet=accountDeletionWallet(state);
   const empty=state.dataState==='empty',walletUsdt=empty&&!wallet?0:demoWalletUsdt(state,user);
-  const pendingReview=wallet||empty?0:12.5,bonusLocked=wallet||empty?0:50,balanceMaxRatio=1,dailyLimitCount=state.withdrawLimitState==='used'?1:2;
-  const released=Math.max(0,Math.round((walletUsdt-pendingReview-bonusLocked)*1e6)/1e6);
+  const pendingReview=wallet||empty?0:12.5,bonusLocked=wallet||empty?0:50,dailyLimitCount=state.withdrawLimitState==='used'?1:2;
+  const balanceMaxRatio = state.launchPreview === true ? 0.8 : 1;
+  const releasedMicros = Math.max(0, Math.round((walletUsdt - pendingReview - bonusLocked) * 1e6));
+  const maxWithdrawableUsdt = Math.floor(releasedMicros * balanceMaxRatio) / 1e6;
   // WithdrawalDayWindow: Vietnam UTC+7 midnight, with an inclusive start and exclusive end.
   const start=Math.floor((now+7*3600000)/day)*day-7*3600000,dailyCountResetAt=start+day;
   const used=withdrawals.filter(row=>{
     const createdAt=Date.parse(row.createdAt);
     return createdAt>=start&&createdAt<dailyCountResetAt;
   }).length;
-  return {withdrawals,walletUsdt,pendingReview,bonusLocked,balanceMaxRatio,released,maxWithdrawableUsdt:Math.round(released*balanceMaxRatio*1e6)/1e6,dailyLimitCount,
+  return {withdrawals,walletUsdt,pendingReview,bonusLocked,balanceMaxRatio,released:releasedMicros/1e6,maxWithdrawableUsdt,dailyLimitCount,
     dailyRemainingCount:Math.max(0,dailyLimitCount-used),dailyCountResetAt};
 }
 export function demoSimulatedReceiptFields(task) {

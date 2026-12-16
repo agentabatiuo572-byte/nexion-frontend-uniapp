@@ -470,8 +470,9 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
       if (order) requireDemoExternalOrderGate(state, products, items, now);
       const adjustment = Number(BigInt(subtotal) * 10000n - micros) / 1000000;
       const feePolicyVersion = trial ? state.trialPaymentFeePolicyVersion ?? 3 : 3;
-      const channelFixed = feePolicyVersion === 4 ? 51 : 50;
-      const channel = Math.round(subtotal * 0.0125) + channelFixed, network = bank ? 0 : erc20 ? 380 : 25;
+      const channelFixed = state.launchPreview ? 0 : feePolicyVersion === 4 ? 51 : 50;
+      const channel = state.launchPreview ? 0 : Math.round(subtotal * 0.0125) + channelFixed;
+      const network = bank ? 0 : state.launchPreview ? (erc20 ? 500 : 100) : (erc20 ? 380 : 25);
       if (trial) state.lastTrialPaymentQuote = {...body,amountUsdt:amount,subtotalUsdt:money(subtotal)};
       const trialDeviceSnapshot=trial?trialPurchaseDevice(quoteProducts[0],trial.config.trialProductName):undefined;
       const trialQuote=trial&&wireTrialQuote(trial.quote);
@@ -485,8 +486,9 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
         networkConfirmFeeUsdt: money(network), totalUsdt: money(subtotal + channel + network), feePolicyVersion, pricingAsOf: new Date(now).toISOString(), expiresAt: new Date(Math.min(now + QUOTE_TTL, deadline)).toISOString(),
         deadlineAt: new Date(deadline).toISOString(), confirmationGraceEndsAt: new Date(graceEnd(body.paymentMethod, deadline)).toISOString(),
         fxRateVndPerUsdt: bank ? '25000.000000' : null, amountVnd: bank ? String((subtotal + channel) * 250) : null,
-        ...(trial&&{currency:bank?'VND':'USDT',channelFeeRatePct:'1.25',channelFeeFixed:money(channelFixed),paymentFeesConfigured:true,
-          trialOffsetBasis:trialPurchaseOptionsEnabled(state)?'ACCRUED_B90':'ACCRUED',...(bank&&{fxVersion:1})}),
+        ...((trial||state.launchPreview)&&{currency:bank?'VND':'USDT',channelFeeRatePct:state.launchPreview?'0':'1.25',
+          channelFeeFixed:money(channelFixed),paymentFeesConfigured:true,...(bank&&{fxVersion:1})}),
+        ...(trial&&{trialOffsetBasis:trialPurchaseOptionsEnabled(state)?'ACCRUED_B90':'ACCRUED'}),
         ...(trialPurchaseBreakdown&&{trialPurchaseBreakdown})};
       quotes.set(quote.paymentQuoteId, {quote, subject, deadline, pricingAt: now, payload, replacementQuote, trialDeviceSnapshot});
       // The external-quote response exposes terms that the stored payment snapshot omits.
