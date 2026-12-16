@@ -3323,7 +3323,8 @@ async function submitMultiTrialReview() {
             return;
           }
           if (refusal.action === "unavailable") {
-            if (trialDeviceNeedsReselection(refusal.reasonCode)) reselectTrialDevice(scope);
+            if (trialPurchaseLimitRefused(refusal.reasonCode)) reselectTrialDevice(scope, { claimNo, reason: refusal.reasonCode });
+            else if (trialDeviceNeedsReselection(refusal.reasonCode)) reselectTrialDevice(scope);
             else if (refusal.reasonCode === "TRIAL_PRODUCT_NOT_AVAILABLE" || refusal.reasonCode === "TRIAL_NOT_CONVERTIBLE"
                 || refusal.reasonCode === "ORDER_PAYMENT_EXPIRED")
               void reloadTrialRefusal(scope, refusal.reasonCode, confirmedAmountUSD);
