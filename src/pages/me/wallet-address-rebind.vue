@@ -644,7 +644,7 @@ async function applyAfterOtp(scope = captureCommandScope()) {
     // 二次确认发生在远端 OTP 被消费之前;取消不会制造半完成事务。
     const ok = await uiConfirm({
       title: t.value.addrRebind.changeConfirmTitle,
-      message: fmt(t.value.addrRebind.changeConfirmBody, { days: cooldownDays.value }),
+      message: changeConfirmMessage.value,
       icon: "warn",
       confirmLabel: t.value.addrRebind.changeConfirmYes,
       owner: confirmationOwner,
@@ -971,6 +971,11 @@ const freezeBannerText = computed(() =>
     : fmt(t.value.addrRebind.freezeBanner, { t: formatClock(freezeLeftMs.value ?? 0, { hours: true }) }),
 );
 const cooldownDays = computed(() => payout.changeCooldownDays ?? cfg.config.withdrawRules.rebindCooldownDays);
+const changeConfirmMessage = computed(() => fmt(t.value.addrRebind.changeConfirmBody, { days: cooldownDays.value }));
+watch(changeConfirmMessage, message => {
+  const dialog = ui.confirmQueue.find(item => item.owner === confirmationOwner);
+  if (dialog) dialog.message = message;
+});
 function fmtStamp(ts: number): string {
   return formatDisplayDateTime(ts, dateLocale());
 }
