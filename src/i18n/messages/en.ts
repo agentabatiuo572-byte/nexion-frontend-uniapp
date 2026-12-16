@@ -1871,7 +1871,7 @@ progressLabel: "Progress",
   deactivateSheet: {
     title: "Device is running a task",
     desc: "{name} has an AI inference task in progress — choose how to deactivate",
-    taskRewardLine: "{client} · reward +${amount}",
+    taskRewardLine: "{client} · reward +{amount}\u00A0USDT",
     etaRemaining: "{eta} left",
     waitCta: "Auto-deactivate after the task finishes",
     forceCta: "Deactivate now",

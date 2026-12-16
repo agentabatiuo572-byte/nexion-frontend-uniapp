@@ -2322,7 +2322,7 @@ export const uz: Messages = {
   deactivateSheet: {
     title: "Qurilma vazifa bajarmoqda",
     desc: "{name} hozir AI modelini ishlatish vazifasini bajarmoqda — qanday oʻchirishni tanlang",
-    taskRewardLine: "{client} · mukofot +${amount}",
+    taskRewardLine: "{client} · mukofot +{amount}\u00A0USDT",
     etaRemaining: "{eta} qoldi",
     waitCta: "Vazifa tugagach avtomatik oʻchirish",
     forceCta: "Hozir oʻchirish",

@@ -2322,7 +2322,7 @@ export const kk: Messages = {
   deactivateSheet: {
     title: "Құрылғы тапсырма орындап жатыр",
     desc: "{name} құрылғысында AI инференс тапсырмасы орындалуда — белсенділігін тоқтату әдісін таңдаңыз",
-    taskRewardLine: "{client} · сыйақы +${amount}",
+    taskRewardLine: "{client} · сыйақы +{amount}\u00A0USDT",
     etaRemaining: "{eta} қалды",
     waitCta: "Тапсырмадан кейін тоқтату",
     forceCta: "Қазір тоқтату",

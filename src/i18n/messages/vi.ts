@@ -1851,7 +1851,7 @@ progressLabel: "Tiến độ",
   deactivateSheet: {
     title: "Thiết bị đang chạy nhiệm vụ",
     desc: "{name} đang chạy một nhiệm vụ suy luận AI — chọn cách tắt",
-    taskRewardLine: "{client} · thưởng +${amount}",
+    taskRewardLine: "{client} · thưởng +{amount}\u00A0USDT",
     etaRemaining: "Còn {eta}",
     waitCta: "Tự tắt sau khi xong nhiệm vụ",
     forceCta: "Tắt ngay",

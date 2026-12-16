@@ -1852,7 +1852,7 @@ progressLabel: "进度",
   deactivateSheet: {
     title: "设备正在跑任务",
     desc: "{name} 当前有进行中的 AI 推理任务，确定取消激活的方式",
-    taskRewardLine: "{client} · 奖励 +${amount}",
+    taskRewardLine: "{client} · 奖励 +{amount}\u00A0USDT",
     etaRemaining: "剩余 {eta}",
     waitCta: "等任务完成后自动取消",
     forceCta: "立即取消激活",
