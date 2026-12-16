@@ -497,7 +497,7 @@ import { apiRuntimeConfig, deviceE3Api, orderApi, purchaseEligibilityApi, remote
 import { ApiError, asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal, isRobotOperationForbidden } from "@/api/errors";
 import { executeSelectedPurchase } from "@/lib/selected-purchase-payment";
 import { executePaymentWithPassword } from "@/lib/authorized-payment";
-import { discoverOrderPayment, purchaseWalletBalanceKnown, hasTradeinPurchaseIntent, orderPaymentReadDenial, pendingOrderPayment, markTradeinPurchaseExpired, onPurchaseRecordReleased, prepareTradeinPaymentRecovery, originalPurchaseReadDenied, recoverOrderPaymentRead, recoverOriginalPurchaseRead, recoverTrialPurchaseCommandRead, readTrialPurchasePayment, refreshPendingPayments, refusedPurchasePayment, resumeTrialPurchasePayment, showTerminalTrialPurchasePayment, trialExternalCreatePending, trialPurchaseCommandDenial, type PurchasePaymentReadDenial, unfinishedOrderPayment, usePurchasePayment } from "@/store/purchase-payment";
+import { discoverOrderPayment, purchaseWalletBalanceKnown, hasTradeinPurchaseIntent, orderPaymentReadDenial, pendingOrderPayment, markTradeinPurchaseExpired, onPurchaseRecordReleased, prepareTradeinPaymentRecovery, originalPurchaseReadDenied, recoverOrderPaymentRead, recoverOriginalPurchaseRead, recoverTrialPurchaseCommandRead, readTrialPurchasePayment, refreshPendingPayments, refusedPurchasePayment, resumeTrialPurchasePayment, showTerminalTrialPurchasePayment, trialExternalCreatePending, trialPurchaseCommandDenial, type PurchasePaymentReadDenial, type QuoteSheetAnswer, unfinishedOrderPayment, usePurchasePayment } from "@/store/purchase-payment";
 import { paidOrderReceipt } from "@/api/order-api";
 import { isCanonicalPaidOrder } from "@/api/order-readback";
 import { parseTrialConvertReceipt, trialPriceChanged as trialPriceRefused, type TrialAuthorityState, type TrialConversionQuote, type TrialOriginalPurchase, type TrialPurchaseOption } from "@/api/trial-api";
@@ -4212,6 +4212,7 @@ async function requoteRejectedTradein(recovery: CheckoutTradeinRecovery, scope: 
 async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissionScope: CheckoutRouteScope, options: {
   newSubmission?: boolean; retainRecovery?: boolean; readOnly?: boolean; recoverDenied?: boolean; current?: () => boolean;
   resumeUnpaidKey?: string;
+  recoveredQuoteAnswer?: QuoteSheetAnswer;
   confirmedTradein?: CanonicalTradeinQuote | null;
 } = {}): Promise<CanonicalTradeinResult> {
   const { newSubmission = false, retainRecovery = false, readOnly = false, recoverDenied = false, confirmedTradein } = options;
@@ -4253,7 +4254,7 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
   tradeinInputChanged.value = recovery.tradeinInputChanged === true;
   let recoveredResult = recovery.tradeinResult ? parseCanonicalTradeinResult(recovery.tradeinResult) : undefined;
   if (recoveredResult && recovery.orderNo !== recoveredResult.orderNo) throw new Error("E3_TRADEIN_RECEIPT_QUOTE_MISMATCH");
-  if (!newSubmission && !recoveredResult) {
+  if (!newSubmission && !recoveredResult && !options.recoveredQuoteAnswer) {
     if (!stillOwnsKey()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
     const result = await readCommand();
     if (result.status === "SUCCEEDED") {
@@ -4396,7 +4397,7 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
               }
             },authorizationIsCurrent,
             {kind:'TRADE_IN',payload:{sourceDeviceId:reviewedQuote.sourceDeviceId,expectedSourceVersion:reviewedQuote.sourceRowVersion,targetProductNo:recovery.productNo,expectedPayableUsdt:reviewedQuote.payableUsdt,expectedDiscountUsdt:reviewedQuote.discountUsdt},
-              walletOnly: resumingUnpaid,
+              walletOnly: resumingUnpaid, recoveredQuoteAnswer: options.recoveredQuoteAnswer,
               onTradeinSourceConflict: () => { externalSourceConflict = true; },
               image:product.value?.id === recovery.productNo ? product.value.imageUrl : undefined,
               commandKey:markCommandSubmitted,tradeinKey:key,canAccess: phase => {
@@ -4570,6 +4571,7 @@ async function resumePendingRemoteTradein(scope: CheckoutRouteScope,
   remoteTradeinRecoveryBusy.value = true;
   try {
     if (recovery.tradeinOriginal) return await resumeTradeinOriginal(recovery, scope, recoverDenied, !readOnly);
+    let recoveredQuoteAnswer: QuoteSheetAnswer | undefined;
     const denial = tradeinLayerDenial.value;
     if (denial && (recoverDenied || denial.eligibility === 'unavailable')) {
       readOnly = true;
@@ -4598,11 +4600,17 @@ async function resumePendingRemoteTradein(scope: CheckoutRouteScope,
             return true;
           }
           tradeinLayerDenial.value = null;
-          finishCheckoutTradein(scope.accountKey, stored);
-          if (recovered.kind === 'requote') return await requoteRejectedTradein(stored, scope, current, recoverDenied, recovered.message);
-          applyExternalTradeinRejection(stored, recovered.reason);
-          toast.warn(...tradeinRejectionToast(recovered.reason, locale.code));
-          throw new Error('PAYMENT_CANCELLED');
+          if (recovered.kind === 'sheet') {
+            // Reattach the unsent choice to checkout so wallet fallback still requires an explicit confirmation.
+            recoveredQuoteAnswer = recovered;
+            remoteTradeinRecoveryError.value = false;
+          } else {
+            finishCheckoutTradein(scope.accountKey, stored);
+            if (recovered.kind === 'requote') return await requoteRejectedTradein(stored, scope, current, recoverDenied, recovered.message);
+            applyExternalTradeinRejection(stored, recovered.reason);
+            toast.warn(...tradeinRejectionToast(recovered.reason, locale.code));
+            throw new Error('PAYMENT_CANCELLED');
+          }
         }
       }
       tradeinLayerDenial.value = null;
@@ -4617,7 +4625,7 @@ async function resumePendingRemoteTradein(scope: CheckoutRouteScope,
       if (stored.commandKey !== recovery.commandKey) return true;
       recovery = stored;
     }
-    const result = await completeRemoteTradein(recovery, scope, { retainRecovery: navigate, readOnly, recoverDenied, current, confirmedTradein, resumeUnpaidKey });
+    const result = await completeRemoteTradein(recovery, scope, { retainRecovery: navigate, readOnly, recoverDenied, current, confirmedTradein, resumeUnpaidKey, recoveredQuoteAnswer });
     if (navigate && current()) {
       const navigated = await navReplace(`/pages/store/order-detail?id=${encodeURIComponent(result.orderNo)}`);
       if (navigated && isCurrentAccountScope({ accountKey: scope.accountKey, epoch: scope.accountEpoch })) {

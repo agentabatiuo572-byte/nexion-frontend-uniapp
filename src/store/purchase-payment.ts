@@ -40,9 +40,11 @@ export const PAYMENT_BAR_HEIGHT_KEY: InjectionKey<Ref<number>> = Symbol('nx-paym
 export const TRIAL_PAYMENT_CARD_KEY: InjectionKey<() => string | null> = Symbol('nx-trial-payment-card');
 /** `orderNo`, `deadlineAt` and `image` only feed the payment screens; `reorder` runs after a timed-out order. */
 type AccessPhase = 'open' | 'intent' | 'method' | 'quote' | 'topup' | 'submit';
-type TradeinQuoteRecovery =
+export type QuoteSheetAnswer = { kind: 'sheet'; method: ExternalPaymentMethod; action: 'topup' | 'channel' | PurchaseNotice };
+type QuoteFailure =
+  | QuoteSheetAnswer
   | { kind: 'denied'; cause: ApiError }
-  | { kind: 'unavailable' }
+  | { kind: 'unavailable'; notice?: EligibilityRetry }
   | { kind: 'requote'; message: string }
   | { kind: 'rejected'; reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>> }
   | { kind: 'original'; intentNo: string };
@@ -50,7 +52,7 @@ export type PurchasePaymentReadDenial = {
   cause: unknown; source?: string; accountKey: string; kind: PurchaseKind;
   orderNo?: string; claimNo?: string; intentNo?: string; commandKey?: string;
   network?: string;
-  recoverQuote?: () => Promise<boolean | TradeinQuoteRecovery>;
+  recoverQuote?: () => Promise<boolean | QuoteFailure>;
 };
 export interface PurchasePaymentAccess {
   canAccess?: (phase: AccessPhase, method: PurchaseMethod) => PaymentAccess;
@@ -73,6 +75,7 @@ export type PurchasePaymentContext = PurchasePaymentAccess & { kind: PurchaseKin
   onTrialRefusal?: (refusal: TrialExternalRefusal) => void;
   onTrialWalletRequired?: () => void;
   onTradeinSourceConflict?: () => void;
+  recoveredQuoteAnswer?: QuoteSheetAnswer;
   onTrialSubmit?: (submission: { claimNo: string; key: string }) => void;
   refusedPaymentKey?: string; tradeinKey?: string; onReplacementRefused?: (reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>>) => void;
   onTrialConversionRequired?: () => void; orderNo?: string; deadlineAt?: number | null; image?: string; reorder?: () => void; navigate?: (href: string, replace?: boolean) => void; onOrderReadDenied?: (orderNo: string) => void };
@@ -1309,6 +1312,33 @@ function readExternalQuote(expected: PurchasePaymentContext, method: ExternalPay
   return expected.kind === 'TRIAL_CONVERT' && expected.onTrialRefusal
     ? api.trialQuote(method, expected.payload) : api.quote(expected.kind, method, expected.payload);
 }
+/** Initial and permission-recovery quotes have the same server answers. Only the owner of an unsent choice may act on them. */
+function quoteFailure(cause: ApiError, expected: PurchasePaymentContext, method: ExternalPaymentMethod): QuoteFailure {
+  const sheet = (action: QuoteSheetAnswer['action']): QuoteSheetAnswer => ({ kind: 'sheet', method, action });
+  if (cause.purchaseIntentNo && expected.kind !== 'ORDER_PAY') return { kind: 'original', intentNo: cause.purchaseIntentNo };
+  if (usdtTopupRefusal(cause, expected.kind, method)) return sheet('topup');
+  const notice = paymentRefusalNotice(cause, expected.kind);
+  if (notice) return notice === 'rejectEligibilityUnavailable' ? { kind: 'unavailable', notice } : sheet(notice);
+  if (expected.kind === 'TRADE_IN' && expected.onTradeinSourceConflict && isApiRefusal(cause, 409, 'TRADEIN_SOURCE_VERSION_CONFLICT'))
+    return { kind: 'requote', message: cause.message };
+  const replacement = expected.kind === 'TRADE_IN' || expected.kind === 'CAPACITY_REPLACE';
+  const reason = replacement && tradeinPaymentRejection(cause, 'external');
+  if (reason) return { kind: 'rejected', reason };
+  if (channelUnavailable(cause, method)) return sheet('channel');
+  if (isReadAuthorizationDenial(cause)) return { kind: 'denied', cause };
+  const status = cause.kind === 'business' ? cause.code : cause.status;
+  if (cause.kind === 'network' || status === 408 || status === 429 || (status ?? 0) >= 500) return { kind: 'unavailable' };
+  return sheet(ORDER_REFUSALS[cause.message] ?? 'changed');
+}
+async function applyQuoteSheetAnswer({ action, method }: QuoteSheetAnswer, version: number, accountKey: string) {
+  if (action === 'topup') return redirectUsdtTopup(method, version, accountKey);
+  if (action === 'channel') {
+    hideChannel(method);
+    reconcileChannel();
+    if (method === 'HDPAY_BANK' && state.kind === 'TRIAL_CONVERT') toast.warn(purchasePaymentCopy(useLocaleStore().code).bankUnavailableThisTime);
+  } else if (action === 'changed') state.notice = action;
+  else conclude(action);
+}
 async function select(method: PurchaseMethod, step?: PurchaseStep, refresh = false) {
   if (frozenOrderPayment(state.kind, state.accountKey) || state.busy || state.pending || state.originalRecovery || state.concluded || !context) return;
   if (state.walletOnly && method !== 'WALLET') return;
@@ -1381,49 +1411,29 @@ async function select(method: PurchaseMethod, step?: PurchaseStep, refresh = fal
       else { finish(null); expected.onTrialWalletRequired?.(); }
       return;
     }
-    if (usdtTopupRefusal(cause, expected.kind, method)) {
-      await redirectUsdtTopup(method, version, accountKey);
-      return;
-    }
-    if (cause.purchaseIntentNo && expected.kind !== 'ORDER_PAY') {
-      state.originalRecovery = { intentNo: cause.purchaseIntentNo, kind: expected.kind, fingerprint: fingerprint(expected), summary: expected.summary };
+    const answer = quoteFailure(cause, expected, method);
+    state.retryNotice = answer.kind === 'unavailable' ? answer.notice ?? '' : '';
+    if (error instanceof Error && error.message === 'PURCHASE_CONTEXT_CHANGED') { state.notice = 'changed'; return; }
+    if (answer.kind === 'sheet') return await applyQuoteSheetAnswer(answer, version, accountKey);
+    if (answer.kind === 'original') {
+      state.originalRecovery = { intentNo: answer.intentNo, kind: expected.kind, fingerprint: fingerprint(expected), summary: expected.summary };
       await query();
       return;
     }
-    const paymentRefusal = paymentRefusalNotice(cause, expected.kind);
-    state.retryNotice = paymentRefusal === 'rejectEligibilityUnavailable' ? paymentRefusal : '';
-    if (error instanceof Error && error.message === 'PURCHASE_CONTEXT_CHANGED') { state.notice = 'changed'; return; }
-    if (paymentRefusal && paymentRefusal !== 'rejectEligibilityUnavailable') { conclude(paymentRefusal); return; }
-    if (expected.kind === 'TRADE_IN' && expected.onTradeinSourceConflict
-        && isApiRefusal(cause, 409, 'TRADEIN_SOURCE_VERSION_CONFLICT')) {
+    if (answer.kind === 'requote') {
       finish(null);
-      expected.onTradeinSourceConflict();
+      expected.onTradeinSourceConflict?.();
       return;
     }
-    const replacement = expected.kind === 'TRADE_IN' || expected.kind === 'CAPACITY_REPLACE';
-    const replacementRefusal = replacement && tradeinPaymentRejection(cause, 'external');
-    if (replacementRefusal) {
+    if (answer.kind === 'rejected') {
       if (expected.tradeinKey) releasePurchaseCallerRecord(accountKey, expected.kind, expected.tradeinKey);
-      expected.onReplacementRefused?.(replacementRefusal);
-      conclude(replacementRefusal);
+      expected.onReplacementRefused?.(answer.reason);
+      conclude(answer.reason);
       return;
     }
-    if (channelUnavailable(cause, method)) {
-      hideChannel(method);
-      reconcileChannel();
-      if (method === 'HDPAY_BANK' && expected.kind === 'TRIAL_CONVERT') toast.warn(purchasePaymentCopy(useLocaleStore().code).bankUnavailableThisTime);
-      return;
-    }
-    // Eligibility reads can also fail transiently with a specific 403.
-    if (isReadAuthorizationDenial(cause) && !state.retryNotice) {
+    if (answer.kind === 'denied') {
       rememberReadFailure(QUOTES, fingerprint(expected), cause, 'POST');
       enforceDenial(cause, QUOTES);
-      return;
-    }
-    if (!state.retryNotice && cause.kind !== 'network' && cause.status !== 429 && (cause.status ?? 0) < 500
-        && !(replacement && isApiRefusal(cause, 503, TRADEIN_RUNTIME_RECOVERING))) {
-      const refusal = ORDER_REFUSALS[cause.message];
-      if (refusal) conclude(refusal); else state.notice = 'changed';
       return;
     }
     state.quoteAccess = rememberReadFailure(QUOTES, fingerprint(expected), cause, 'POST');
@@ -1936,7 +1946,13 @@ export function requestPurchasePayment(value: PurchasePaymentContext): Promise<P
   open(value, existing && value.legacyTrialExpiry !== undefined ? { ...existing, legacyTrialExpiry: value.legacyTrialExpiry } : existing ?? null);
   const result = waitForChoice();
   if (existing) void query();
-  else void loadPolicy();
+  else if (value.kind === 'TRADE_IN' && value.recoveredQuoteAnswer) {
+    const answer = value.recoveredQuoteAnswer;
+    state.method = answer.method;
+    state.step = answer.method === 'HDPAY_BANK' ? 'bank' : 'network';
+    void applyQuoteSheetAnswer(answer, requestVersion, state.accountKey);
+    if (answer.action === 'channel') void loadPolicy();
+  } else void loadPolicy();
   return result;
 }
 type DeliveredPayment = Extract<PurchaseChoice, { method: 'EXTERNAL' }>;
@@ -2093,19 +2109,18 @@ async function recoverTradeinOriginal(accountKey: string, checkout: CheckoutTrad
     await resume(pending, undefined, intent);
   else projectPassivePayment(accountKey, pending, intent);
 }
-async function retryDeniedQuote(expected: PurchasePaymentContext, method: ExternalPaymentMethod): Promise<true | TradeinQuoteRecovery> {
+async function retryDeniedQuote(expected: PurchasePaymentContext, method: ExternalPaymentMethod): Promise<true | QuoteFailure> {
   try {
     await readExternalQuote(expected, method);
     return true;
   } catch (error) {
     if (expected.kind !== 'TRADE_IN') throw error;
-    const { purchaseIntentNo: intentNo, message } = asApiError(error);
-    if (intentNo) return { kind: 'original', intentNo };
-    if (isApiRefusal(error, 409, 'TRADEIN_SOURCE_VERSION_CONFLICT', 'TRADEIN_QUOTE_CHANGED'))
-      return { kind: 'requote', message };
-    const reason = tradeinPaymentRejection(error, 'external');
-    if (reason) return { kind: 'rejected', reason };
-    throw error;
+    const cause = asApiError(error);
+    const answer = quoteFailure(cause, expected, method);
+    if (answer.kind === 'denied' || answer.kind === 'unavailable') throw error;
+    // The original sheet is gone: a changed amount needs a fresh trade-in review, not a stale price notice.
+    if (answer.kind === 'rejected' && cause.message === 'TRADEIN_QUOTE_CHANGED') return { kind: 'requote', message: cause.message };
+    return answer;
   }
 }
 function enforceDenial(cause = activeDenial()?.cause, deniedPath?: string) {
@@ -2130,9 +2145,8 @@ function enforceDenial(cause = activeDenial()?.cause, deniedPath?: string) {
       return current() && !deniedSource(scope) ? result : false;
     } catch (error) {
       if (!current() || expected.kind !== 'TRADE_IN') return false;
-      const cause = asApiError(error);
-      return isReadAuthorizationDenial(cause) && paymentRefusalNotice(cause, expected.kind) !== 'rejectEligibilityUnavailable'
-        ? { kind: 'denied', cause } : { kind: 'unavailable' };
+      const answer = quoteFailure(asApiError(error), expected, method);
+      return answer.kind === 'denied' || answer.kind === 'unavailable' ? answer : false;
     }
   } : undefined;
   const denial: PurchasePaymentReadDenial = {
