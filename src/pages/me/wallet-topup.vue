@@ -101,7 +101,7 @@
   </AppChassis>
   <view v-if="bankCashierVisible && bankCashier" id="topup-bank-cashier" class="topup-cashier"
     role="dialog" aria-modal="true" :aria-label="payCopy.cashierTitle">
-    <view class="topup-cashier__bar">
+    <view class="topup-cashier__bar" data-theme="light">
       <view class="topup-cashier__close nx-frosted-button" role="button" tabindex="0" :aria-label="payCopy.closeCashier"
         @click="closeBankCashier" @keydown.enter.prevent="closeBankCashier" @keydown.space.prevent="closeBankCashier">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
@@ -410,11 +410,31 @@ watch([bankHidden, bankOrderOpen], ([hidden, open]) => {
 
 </script>
 <style scoped>
-.topup-cashier { position: fixed; inset: 0; z-index: 955; display: flex; flex-direction: column; background: var(--v5-bg); color: var(--v5-ink); }
-.topup-cashier__bar { position: relative; flex: none; display: grid; place-items: center; height: 56px; padding-top: env(safe-area-inset-top); box-sizing: content-box; background: var(--v5-surface); font: 600 var(--ui-type-nav-title)/var(--ui-type-nav-title-lh) var(--font-v5); }
+/* The bank page fills the screen under the UVEL bar and the floating button. It is a light page in both themes, so the
+   bar on it uses the light scheme: light-theme ink here, light glass on the close button through data-theme="light". */
+.topup-cashier { position: fixed; inset: 0; z-index: 955; background: var(--v5-bg); color: var(--v5-ink);
+  --edge-ramp: #000 45%, rgb(0 0 0 / .94) 53%, rgb(0 0 0 / .78) 61%, rgb(0 0 0 / .54) 71%, rgb(0 0 0 / .3) 80%, rgb(0 0 0 / .09) 90%, rgb(0 0 0 / .02) 96%, transparent; }
+.topup-cashier__bar { --v5-ink: #13141A; position: absolute; z-index: 1; inset: 0 0 auto; display: grid; place-items: center; height: 56px; padding-top: env(safe-area-inset-top); box-sizing: content-box; color: var(--v5-ink); font: 600 var(--ui-type-nav-title)/var(--ui-type-nav-title-lh) var(--font-v5); }
 .topup-cashier__close { position: absolute; left: 16px; bottom: 8px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; cursor: pointer; }
-.topup-cashier__frame { display: block; flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
-.topup-cashier__tray { flex: none; display: grid; padding: 12px 16px max(12px, env(safe-area-inset-bottom)); }
+.topup-cashier__frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+.topup-cashier__tray { position: absolute; z-index: 1; display: grid; }
+/* Scroll-edge effect in place of bar surfaces, top and bottom: white washes in from the screen edge and the bank page blurs
+   progressively towards it, lightly across the whole zone (::before) and strongly near the edge (::after). Both hold
+   behind the title and the button, then ease out (--edge-ramp). */
+.topup-cashier__bar::before, .topup-cashier__bar::after, .topup-cashier__tray::before, .topup-cashier__tray::after { content: ""; position: absolute; z-index: -1; pointer-events: none;
+  mask-image: linear-gradient(var(--edge), var(--edge-ramp)); -webkit-mask-image: linear-gradient(var(--edge), var(--edge-ramp)); }
+.topup-cashier__bar::before, .topup-cashier__tray::before { background: rgb(255 255 255 / .8); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+.topup-cashier__bar::after, .topup-cashier__tray::after { backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+.topup-cashier__bar::before { --edge: to bottom; inset: 0 0 -32px; }
+.topup-cashier__bar::after { --edge: to bottom; inset: 0 0 -16px; }
+.topup-cashier__tray::before { --edge: to top; inset: -32px -12px calc(-1 * var(--nx-tray-bottom)); }
+.topup-cashier__tray::after { --edge: to top; inset: 0 -12px calc(-1 * var(--nx-tray-bottom)); }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .topup-cashier__bar::before, .topup-cashier__tray::before { background: #fff; backdrop-filter: none; -webkit-backdrop-filter: none; mask-image: none; -webkit-mask-image: none; }
+  .topup-cashier__bar::before { inset: 0; }
+  .topup-cashier__tray::before { inset: -12px -12px calc(-1 * var(--nx-tray-bottom)); }
+  .topup-cashier__bar::after, .topup-cashier__tray::after { content: none; }
+}
 .topup-sticky { position: absolute; z-index: 36; display: flex; }
 .topup-sticky__btn { display: flex; flex: 1 1 0; }
 .topup-sticky--note { flex-direction: column; align-items: stretch; }
