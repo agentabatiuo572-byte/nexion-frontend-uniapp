@@ -5567,6 +5567,7 @@ export const id: Messages = {
       footerAll: "Semua {n} manfaat aktif · terus check-in untuk mempertahankannya",
       toastTitle: "“{name}” diaktifkan",
       toastBody: "Buka halaman tujuan untuk memakainya",
+      activateFailed: "Belum bisa diaktifkan saat ini. Coba lagi nanti.",
       teamGrowthBadge: "Lencana pertumbuhan tim",
       checkInStreakBadge: "Lencana check-in beruntun",
       checkInBoost: "Boost check-in",

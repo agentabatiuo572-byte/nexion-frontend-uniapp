@@ -5567,6 +5567,7 @@ export const fil: Messages = {
       footerAll: "Na-activate lahat ng {n} perk · ituloy ang streak para mapanatili",
       toastTitle: "Na-activate ang «{name}»",
       toastBody: "Pumunta sa kaugnay na page para gamitin ito",
+      activateFailed: "Hindi ma-activate ngayon. Subukan ulit mamaya.",
       teamGrowthBadge: "Badge sa paglago ng team",
       checkInStreakBadge: "Badge sa streak ng check-in",
       checkInBoost: "Boost sa check-in",

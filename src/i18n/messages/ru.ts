@@ -5586,6 +5586,7 @@ export const ru: RuMessages = {
       footerAll: "Все бонусы включены ({n}) · продолжайте серию, чтобы сохранить их",
       toastTitle: "Включено: «{name}»",
       toastBody: "Перейдите в раздел, чтобы воспользоваться",
+      activateFailed: "Сейчас не удалось включить. Попробуйте позже.",
       teamGrowthBadge: "Значок роста команды",
       checkInStreakBadge: "Значок серии отметок",
       checkInBoost: "Бонус к отметке",

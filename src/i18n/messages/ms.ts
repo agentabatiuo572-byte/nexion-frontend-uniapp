@@ -5567,6 +5567,7 @@ export const ms: Messages = {
       footerAll: "Kesemua {n} manfaat diaktifkan · teruskan rentetan untuk mengekalkannya",
       toastTitle: "\"{name}\" diaktifkan",
       toastBody: "Buka halaman berkaitan untuk menggunakannya",
+      activateFailed: "Tidak dapat diaktifkan sekarang. Sila cuba lagi nanti.",
       teamGrowthBadge: "Lencana pertumbuhan pasukan",
       checkInStreakBadge: "Lencana rentetan daftar masuk",
       checkInBoost: "Galakan daftar masuk",

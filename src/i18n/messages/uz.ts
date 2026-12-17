@@ -5567,6 +5567,7 @@ export const uz: Messages = {
       footerAll: "Barcha {n} ta imtiyoz faol · saqlash uchun belgilanishda davom eting",
       toastTitle: "«{name}» faollashtirildi",
       toastBody: "Foydalanish uchun tegishli sahifaga oʻting",
+      activateFailed: "Hozir faollashtirib boʻlmadi. Keyinroq urinib koʻring.",
       teamGrowthBadge: "Jamoa oʻsishi nishoni",
       checkInStreakBadge: "Ketma-ket belgilanish nishoni",
       checkInBoost: "Belgilanish bonusi",
