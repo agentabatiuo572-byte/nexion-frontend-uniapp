@@ -97,11 +97,12 @@ export function dailyBadgeName(badgeCode: string | null | undefined, labels: Dai
   return code ? labels.badges[code] ?? null : null;
 }
 
+/** Amounts keep the six places the console accepts, so a small reward never reads as zero. */
 export function dailyMilestoneRewardText(reward: {
   rewardType: string;
   rewardAmount: number;
   badgeCode: string | null;
-}, labels: DailyRewardLabels, precision: 2 | "full" = 2): string {
+}, labels: DailyRewardLabels): string {
   const type = reward.rewardType.trim().toUpperCase();
   if (type === "BADGE") {
     const name = dailyBadgeName(reward.badgeCode, labels);
@@ -112,7 +113,7 @@ export function dailyMilestoneRewardText(reward: {
     : type === "UVT" ? labels.nex
     : type === "USDT" ? labels.usdt
     : labels.unknown;
-  return `${unit}\u00A0${type === "USDT" || type === "UVT" ? formatAmount(reward.rewardAmount, precision) : reward.rewardAmount}`;
+  return `${unit}\u00A0${type === "USDT" || type === "UVT" ? formatAmount(reward.rewardAmount, 6) : reward.rewardAmount}`;
 }
 
 /**

@@ -34,7 +34,7 @@ const ONE_DAY = 86400 * 1000;
 
 /** A check-in command, with what its effect in a later snapshot is compared with. */
 export type DailyCommand =
-  | { kind: "checkIn"; date: string }
+  | { kind: "checkIn"; date: string; until: number }
   | { kind: "milestone"; day: number }
   | { kind: "earning"; id: string }
   | { kind: "saver"; date: string; savers: number }
@@ -57,9 +57,6 @@ function commandKey(command: DailyCommand): string {
     default: return command.kind;
   }
 }
-
-/** One toast at a time (design system 3.5.1): the next result waits until the one before had its time on screen. */
-const TELL_GAP_MS = 3_000;
 
 export interface FaucetEvent {
   ts: number;
@@ -153,7 +150,6 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
   const underWay = computed<ReadonlySet<string>>(() => new Set([...sending.value, ...unresolved.value]));
   // Every result waits here until a page in front tells it; a result is never told by the code that sent the command.
   const settledCommands = shallowRef<SettledCommand[]>([]);
-  let toldUntil = 0;
   let remoteRefreshGeneration = 0;
 
   let retryAt = 0;
@@ -227,6 +223,10 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
     void promise.then(clear, clear);
     return promise;
   }
+  /** A read replaced by a newer one of the same account has not failed: its caller gets the newer one's answer. */
+  function newerRead(request: RemoteAccountRequest): Promise<boolean> {
+    return readInFlight?.key === readScopeKey(request) ? readInFlight.promise : Promise.resolve(remoteReadState.value === "ready");
+  }
   function recoverDeniedRead(): Promise<boolean> {
     return refreshRemote(remoteAccountEpoch.snapshot(), true);
   }
@@ -239,7 +239,8 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
     try {
       const snapshot = await pointsApi.state();
       if (!isCurrentRuntimeRevision(runtime)) return recoverRuntimeRead(request, refreshGeneration);
-      if (!remoteAccountEpoch.isCurrent(request) || refreshGeneration !== remoteRefreshGeneration) return false;
+      if (!remoteAccountEpoch.isCurrent(request)) return false;
+      if (refreshGeneration !== remoteRefreshGeneration) return newerRead(request);
       remoteServerDate.value = snapshot.serverDate;
       remoteCheckedInToday.value = snapshot.streak.checkedInToday;
       remoteNextResetAt.value = Date.parse(snapshot.nextResetAtUtc);
@@ -271,20 +272,17 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
       return true;
     } catch (cause) {
       if (!isCurrentRuntimeRevision(runtime)) return recoverRuntimeRead(request, refreshGeneration);
-      const current = remoteAccountEpoch.isCurrent(request) && refreshGeneration === remoteRefreshGeneration;
-      if (current && isReadAuthorizationDenial(cause)) {
+      if (!remoteAccountEpoch.isCurrent(request)) return false;
+      if (refreshGeneration !== remoteRefreshGeneration) return newerRead(request);
+      if (isReadAuthorizationDenial(cause)) {
         clearRemoteFacts();
         remoteReadDenial.value = cause;
         remoteReadState.value = "error";
         return false;
       }
-      if (current && isHttpReadRateLimit(cause)) {
-        retryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
-      }
-      if (current) {
-        remoteReadRetryable.value = !remoteReadDenial.value && isTransientReadFailure(cause);
-        remoteReadState.value = "error";
-      }
+      if (isHttpReadRateLimit(cause)) retryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
+      remoteReadRetryable.value = !remoteReadDenial.value && isTransientReadFailure(cause);
+      remoteReadState.value = "error";
       return false;
     }
   }
@@ -303,8 +301,8 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
 
   /** Yesterday's check-in: the week row shows it, and a word about "today" would be wrong. */
   function outdated(command: DailyCommand): boolean {
-    return command.kind === "checkIn" && remoteNextResetAt.value > 0
-      && (command.date !== remoteServerDate.value || Date.now() >= remoteNextResetAt.value);
+    return command.kind === "checkIn"
+      && (Date.now() >= command.until || remoteServerDate.value !== "" && command.date !== remoteServerDate.value);
   }
 
   function settleCommands(readStartedAt: number) {
@@ -321,20 +319,12 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
     settledCommands.value = settled;
   }
 
-  /** The next result a page in front can tell, handed out once. Taking it changes `settledCommands`, so the page's watch
-   *  asks again for the one after. */
-  function takeSettled(match: (command: DailyCommand) => boolean): SettledCommand | undefined {
-    const queue = settledCommands.value.filter(({ command }) => !outdated(command));
-    const next = queue.find(({ command }) => match(command));
-    const wait = toldUntil - Date.now();
-    // A check-in receipt is told by the rising reward, not by a toast, so it has nothing to wait for.
-    if (next && wait > 0 && !next.checkIn) {
-      setTimeout(() => { settledCommands.value = [...settledCommands.value]; }, wait);
-      return undefined;
-    }
-    if (next && !next.checkIn) toldUntil = Date.now() + TELL_GAP_MS;
-    if (next || queue.length < settledCommands.value.length) settledCommands.value = queue.filter((item) => item !== next);
-    return next;
+  /** The results a page in front can tell now, handed out once. */
+  function takeSettled(match: (command: DailyCommand) => boolean): SettledCommand[] {
+    const told: SettledCommand[] = [], kept: SettledCommand[] = [];
+    for (const item of settledCommands.value) if (!outdated(item.command)) (match(item.command) ? told : kept).push(item);
+    if (kept.length < settledCommands.value.length) settledCommands.value = kept;
+    return told;
   }
 
   /** After a failed command: read at once; what that cannot settle stays unresolved and the page's read recovery goes on. */
@@ -373,7 +363,7 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
   const checkInRemote = () => send("checkIn", async (request) => {
     // 签到的幂等日必须来自 Java 的权威业务日；浏览器 UTC 日在 H5 业务时区边界会产生错键。
     const read = await refreshRemote(request);
-    const command = { kind: "checkIn", date: remoteServerDate.value } as const;
+    const command = { kind: "checkIn", date: remoteServerDate.value, until: remoteNextResetAt.value || Infinity } as const;
     if (!read || !/^\d{4}-\d{2}-\d{2}$/.test(command.date)) { settle(request, { command, done: false }); return; }
     const streakBefore = signInStreak.value;
     try {
@@ -385,7 +375,7 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
       if (Number.isFinite(checkedAt)) lastSignedInAt.value = checkedAt;
       signInStreak.value = result.streakDays;
       longestStreak.value = Math.max(longestStreak.value, result.streakDays);
-      settle(request, { command: { kind: "checkIn", date: result.checkInDate }, done: true,
+      settle(request, { command: { ...command, date: result.checkInDate }, done: true,
         checkIn: { gained: result.rewardNex, streak: result.streakDays, multiplier: result.multiplier, streakBefore } });
       void refreshRemote(request);
     } catch (cause) {
@@ -393,9 +383,9 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
     }
   });
 
-  /** `milestoneId` from a page whose own list has it, where this store may not have read yet. */
-  const claimMilestoneRemote = (day: number, milestoneId = remoteMilestoneIds.value[day]) => send(`milestone:${day}`, async (request) => {
+  const claimMilestoneRemote = (day: number) => send(`milestone:${day}`, async (request) => {
     const command = { kind: "milestone", day } as const;
+    const milestoneId = remoteMilestoneIds.value[day];
     if (!milestoneId || Date.now() < retryAt) { settle(request, { command, done: false }); return; }
     try {
       const reward = await pointsApi.claimMilestone(milestoneId, `h5-milestone:${milestoneId}`);
@@ -477,7 +467,6 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
       sending.value = new Set();
       unresolvedCommands.value = [];
       settledCommands.value = [];
-      toldUntil = 0;
       return;
     }
     const next = rows.bind(rawAccountKey) ?? defaults();

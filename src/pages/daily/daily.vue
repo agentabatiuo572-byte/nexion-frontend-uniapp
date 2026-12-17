@@ -108,7 +108,7 @@
                     </view>
                   </view>
                   <text v-if="ticketUnit(m)" class="dly-tk__u" :class="{ 'dly-tk__u--nx': m.reward.type === 'uvt' }">{{ ticketUnit(m) }}</text>
-                  <text class="dly-tk__v" :class="{ 'dly-tk__v--t': m.reward.type === 'badge' || m.reward.type === 'unknown' }">{{ ticketValue(m) }}</text>
+                  <text class="dly-tk__v" :class="{ 'dly-tk__v--long': ticketValue(m).length > 7, 'dly-tk__v--xlong': ticketValue(m).length > 10, 'dly-tk__v--t': m.reward.type === 'badge' || m.reward.type === 'unknown' }">{{ ticketValue(m) }}</text>
                 </view>
                 <view class="dly-tk__pf" />
                 <view class="dly-tk__sb">
@@ -285,7 +285,7 @@ import { createScopedReadCoalescer } from "@/lib/binary-read-coalescer";
 import { captureRuntimeRevision, subscribeRuntimeRevision } from "@/api/order-api";
 import { postMoneyBillsOnce } from "@/lib/money-receipt";
 import { useLuckySpin } from "@/store/lucky-spin";
-import { toast } from "@/store/ui";
+import { toast, toastResults } from "@/store/ui";
 import { dailyBadgeName, dailyBaseReward, dailyLuckyOdds, dailyMilestoneRewardKind, dailyMilestoneRewardText, type DailyMilestoneRewardKind, dailyRewardLabels, dailyStreakRing, dailyUpcomingMilestone } from "./daily-reward-view";
 import { dailyCheckInSuccessCopy } from "./daily-success-copy";
 import { uiLocale } from "@/i18n";
@@ -672,27 +672,25 @@ function handleCheckIn() {
 /** Each result once, from the receipt or from the read that showed it, also when it came while another page was open.
  *  The badge shelf tells its own. */
 function tellSettled() {
-  const settled = pageActive ? faucet.takeSettled(({ kind }) => kind === "checkIn" || kind === "saver" || kind === "milestone") : undefined;
-  if (!settled) return;
-  const { command, done, checkIn, reward } = settled;
-  const refusal = coverageRefusalText(settled.reason, t.value.binary.blockReasons);
-  if (command.kind === "checkIn") {
-    if (!done) { toast.error(refusal ?? t.value.daily.checkInFailed); return; }
+  const settled = pageActive ? faucet.takeSettled(({ kind }) => kind === "checkIn" || kind === "saver" || kind === "milestone") : [];
+  toastResults(settled.flatMap(({ command, done, reason, checkIn, reward }) => {
+    const refusal = coverageRefusalText(reason, t.value.binary.blockReasons);
+    if (command.kind === "saver") return { done, title: done ? t.value.daily.saver.restored : t.value.daily.saver.useFailed };
+    if (command.kind === "milestone") {
+      const claimedDay = fmt(t.value.daily.milestones.claimedDay, { n: command.day });
+      return !done ? { done, title: refusal ?? t.value.daily.milestones.claimFailed }
+        : reward ? { done, title: dailyMilestoneRewardText(reward, milestoneRewardLabels.value), description: claimedDay }
+        : { done, title: claimedDay };
+    }
+    if (!done) return { done, title: refusal ?? t.value.daily.checkInFailed };
+    if (!checkIn) return { done, title: t.value.daily.checkedInShort, description: fmt(t.value.daily.streakSummary, { n: streak.value }) };
     // The rising reward replaces the success toast (07 签到成功奖励); only the receipt has its amount.
-    if (checkIn) playCheckInSuccess(checkIn.streakBefore, checkIn.gained, checkIn.multiplier, dailyCheckInSuccessCopy(checkIn, t.value.daily).body);
-    else toast.success(t.value.daily.checkedInShort, fmt(t.value.daily.streakSummary, { n: streak.value }));
-    void refreshLedger(true);
-    void refreshBalance(false);
-  } else if (command.kind === "saver") {
-    if (done) toast.success(t.value.daily.saver.restored, "");
-    else toast.error(t.value.daily.saver.useFailed);
-  } else if (command.kind === "milestone") {
-    if (!done) { toast.error(refusal ?? t.value.daily.milestones.claimFailed); return; }
-    const claimedDay = fmt(t.value.daily.milestones.claimedDay, { n: command.day });
-    if (reward) toast.success(dailyMilestoneRewardText(reward, milestoneRewardLabels.value, "full"), claimedDay);
-    else toast.success(claimedDay);
-    void refreshLedger(true);
-  }
+    playCheckInSuccess(checkIn.streakBefore, checkIn.gained, checkIn.multiplier, dailyCheckInSuccessCopy(checkIn, t.value.daily).body);
+    return [];
+  }));
+  const paid = settled.filter(({ command, done }) => done && command.kind !== "saver");
+  if (paid.length) void refreshLedger(true);
+  if (paid.some(({ command }) => command.kind === "checkIn")) void refreshBalance(false);
 }
 watch(() => faucet.settledCommands, tellSettled);
 onShow(tellSettled);
@@ -828,7 +826,7 @@ function ticketUnit(m: Milestone): string {
     : m.reward.type === "spin" ? labels.spin : m.reward.type === "badge" ? labels.badge : "";
 }
 function ticketValue(m: Milestone): string {
-  if (m.reward.type === "uvt" || m.reward.type === "usdt") return formatAmount(m.reward.amount);
+  if (m.reward.type === "uvt" || m.reward.type === "usdt") return formatAmount(m.reward.amount, 6);
   if (m.reward.type === "spin") return `×${m.reward.amount}`;
   if (m.reward.type === "badge") return m.badgeName ?? (remoteApiEnabled ? milestoneRewardLabels.value.badge : t.value.daily.milestones.badgeStreakMaster);
   return m.rewardText ?? "";
@@ -990,6 +988,9 @@ watch(() => [app.accountKey, app.accountBindingEpoch], clearCheckInSuccess);
 .dly-tk__u { margin-top: auto; font: 500 12px/16px var(--font-v5); color: var(--v5-ink-3); }
 .dly-tk__u--nx { color: var(--v5-nex-ink); }
 .dly-tk__v { font: 600 26px/30px var(--font-amount); letter-spacing: -.02em; color: var(--v5-ink); white-space: nowrap; }
+/* A long amount takes a smaller size so that every digit stays on the ticket. */
+.dly-tk__v--long { font-size: 20px; }
+.dly-tk__v--xlong { font-size: 15px; }
 .dly-tk__v--t { padding-top: 6px; font: 500 15px/20px var(--font-v5); letter-spacing: 0; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .dly-tk__u + .dly-tk__v--t { padding-top: 0; }
 .dly-tk__pf { margin: 0 12px; border-top: 1.5px dashed var(--dly-dash); }

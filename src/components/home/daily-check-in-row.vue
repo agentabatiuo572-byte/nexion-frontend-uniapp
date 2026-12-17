@@ -63,6 +63,8 @@ const rewardFeedback = ref<{ title: string; body: string } | null>(null);
 // The today node fills once after a confirmed check-in; it resets when the page is left.
 const filledToday = ref(false);
 let visible = true;
+// Off another missions tab this row is unmounted, yet its page's onShow still reaches it.
+let disposed = false;
 const ready = computed(() => remoteApiEnabled && (faucet.remoteReadState === 'ready'
   || (['loading','error'].includes(faucet.remoteReadState) && faucet.remoteHasSnapshot)));
 const checked = computed(() => ready.value && faucet.remoteCheckedInToday);
@@ -120,7 +122,7 @@ useAutoRecovery({
 });
 /** The check-in result: the rising reward from the receipt, or a message when only a later read showed it. */
 function tellSettled() {
-  const settled = visible ? faucet.takeSettled(command => command.kind === 'checkIn') : undefined;
+  const [settled] = visible ? faucet.takeSettled(command => command.kind === 'checkIn') : [];
   if (!settled) return;
   if (!settled.done) { toast.error(coverageRefusalText(settled.reason, t.value.binary.blockReasons) ?? t.value.daily.checkInFailed); return; }
   if (settled.checkIn) rewardFeedback.value = dailyCheckInSuccessCopy(settled.checkIn, t.value.daily);
@@ -133,18 +135,18 @@ function openDaily() {
   navTo('/pages/daily/daily');
 }
 onMounted(() => { tellSettled(); refresh(); });
-onShow(() => { visible = true; tellSettled(); refresh(); });
+onShow(() => { if (disposed) return; visible = true; tellSettled(); refresh(); });
 onHide(() => { visible = false; rewardFeedback.value = null; filledToday.value = false; });
-onUnmounted(() => { visible = false; });
+onUnmounted(() => { visible = false; disposed = true; });
 watch(() => [app.accountKey, app.accountBindingEpoch, locale.code], () => {
   rewardFeedback.value = null;
   filledToday.value = false;
   void nextTick(() => refresh(0));
 });
 function checkIn() {
-  if (submitting.value || !visible || refreshingSnapshot.value) return;
+  if (submitting.value || !visible) return;
   if (!canCheckIn.value || checked.value) { navTo('/pages/daily/daily'); return; }
-  void faucet.checkInRemote();
+  void faucet.checkInRemote(); // reads today's state again before it sends
 }
 </script>
 <style scoped>

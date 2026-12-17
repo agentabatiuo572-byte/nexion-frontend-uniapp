@@ -180,6 +180,15 @@ export const toast = {
     useUI().pushToast({ kind: "error", title, description, durationMs }),
 };
 
+/** Results told together (they came while another page was open, or one read showed them all): one toast with a line for
+ *  each different one, since a second toast would replace the first. */
+export function toastResults(results: { done: boolean; title: string; description?: string }[]) {
+  if (!results.length) return;
+  const [title, ...more] = results.length === 1 ? [results[0].title, results[0].description]
+    : new Set(results.map((result) => [result.title, result.description].filter(Boolean).join(" · ")));
+  toast[results.every(({ done }) => done) ? "success" : "error"](title!, more.join("\n"));
+}
+
 export const confirm = (opts: ConfirmOptions): Promise<boolean> => useUI().confirm(opts);
 
 export const netError = {

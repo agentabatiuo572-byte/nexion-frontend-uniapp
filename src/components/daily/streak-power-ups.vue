@@ -300,10 +300,10 @@ import { onHide, onShow } from "@dcloudio/uni-app";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
-import { useNexFaucet } from "@/store/nex-faucet";
+import { useNexFaucet, type DailyCommand } from "@/store/nex-faucet";
 import { useConfig } from "@/store/config";
 import { useDailyPowerUp, type StreakPowerUpId } from "@/store/daily-powerup";
-import { toast } from "@/store/ui";
+import { toast, toastResults } from "@/store/ui";
 import { remoteApiEnabled } from "@/api/runtime";
 import { canonicalPowerUpTarget } from "@/lib/remote-powerup-target";
 import { useQuestTargetAvailability } from "@/composables/use-quest-target-availability";
@@ -512,10 +512,9 @@ async function handleClaim(p: PowerUp) {
 // A later read showed the result (perhaps while this page was away): tell it once, without the animation or the jump.
 function tellSettled() {
   if (!shown) return;
-  let perk: PowerUp | undefined;
-  const settled = faucet.takeSettled((command) => command.kind === "powerUp" && !!(perk = powerUps.value.find((p) => p.remoteId === command.id)));
-  if (settled?.done) toast.success(fmt(w.value.toastTitle, { name: perk!.labelText }));
-  else if (settled) toast.error(w.value.activateFailed);
+  const perkOf = (command: DailyCommand) => command.kind === "powerUp" ? powerUps.value.find((p) => p.remoteId === command.id) : undefined;
+  toastResults(faucet.takeSettled((command) => !!perkOf(command)).map(({ command, done }) => ({ done,
+    title: done ? fmt(w.value.toastTitle, { name: perkOf(command)!.labelText }) : w.value.activateFailed })));
 }
 watch(() => [faucet.settledCommands, powerUps.value], tellSettled, { immediate: true });
 
