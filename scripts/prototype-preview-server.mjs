@@ -447,7 +447,7 @@ const server=http.createServer(async(req,res)=>{
           state.milestoneClaims=[];
           initializeDemoWalletHistory(state,state.previewFactsAt??startedAt);
           const badgeScene=state.streakState==='normal'?demoBadgeScenes[state.powerUpState]:undefined;
-          if(badgeScene)state.powerUps=[...badgeScene[1]];
+          if(badgeScene)state.powerUps=state.walletOpeningStreak.days?[...badgeScene[1]]:[];
         }
         if(typeof update.allCoursesDone==='boolean'){delete state.learningResults;delete state.learningReceipts;}
         if(update.ambassadorState)delete state.ambassadorDemo;
