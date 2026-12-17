@@ -10,7 +10,7 @@
 <template>
   <AppChassis active="me">
     <view style="color: var(--v5-ink)">
-      <SubPageHeader back="/pages/me/me" :title="orderNet ? payCopy.topupFor : bankMode ? t.topupFlow.bankTitle : t.me.topup" :back-action="bankFromHome ? leaveBank : undefined" />
+      <SubPageHeader back="/pages/me/me" :title="orderNet ? payCopy.topupFor : bankMode ? t.topupFlow.bankTitle : t.me.topup" :back-action="bankFromHome ? leaveBank : undefined" plain />
 
       <!-- An ordinary order paid with USDT (plan C.2): the network is fixed by the payment sheet, so no channel choice or bank pane. -->
       <template v-if="orderNet">

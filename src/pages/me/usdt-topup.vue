@@ -10,7 +10,7 @@
 <template>
   <AppChassis active="me">
     <view class="usdt-net-page">
-      <SubPageHeader :back="withTopupContext('/pages/me/wallet-topup', context)" :title="t.topupFlow.usdtTitle" />
+      <SubPageHeader :back="withTopupContext('/pages/me/wallet-topup', context)" :title="t.topupFlow.usdtTitle" plain />
       <!-- The home's purchase / order banner, from the context this page carries. -->
       <TopupOrderBanner :state="topupReturn" />
 
