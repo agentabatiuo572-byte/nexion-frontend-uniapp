@@ -2113,6 +2113,8 @@ export const ru: RuMessages = {
       joinedTitle: "Вы участвуете: «{name}»",
       joinedBody: "Прогресс считается автоматически · вернитесь за наградой после выполнения.",
       claimedTitle: "+{n}\u00A0UVT зачислено",
+      joinFailed: "Сейчас не удалось присоединиться. Попробуйте позже.",
+      claimFailed: "Сейчас не удалось получить. Попробуйте позже.",
       discountClaimedTitle: "Скидка получена",
     },
     progressLabel: "Прогресс",
@@ -2392,6 +2394,7 @@ export const ru: RuMessages = {
     claimRetry: "Повторить",
     claimExhausted: "Эти купоны закончились",
     claimUnavailable: "Этот купон сейчас нельзя получить",
+    claimFailed: "Сейчас не удалось получить. Попробуйте позже.",
   },
   rewards: {
     title: "Мои награды",
@@ -3074,6 +3077,7 @@ export const ru: RuMessages = {
     formSubmitDisabled: "Заполните все поля",
     formDisclaimer: "Тестовые карты можно только привязать, выбрать основной или отвязать. При оформлении заказа деньги с них не списываются. Сохраняются платёжная система, последние 4 цифры, срок действия и имя владельца. Полный номер карты и CVV обрабатываются только на этой странице, не отправляются и не хранятся.",
     bindToast: "Привязана {brand} •••• {last4}",
+    bindFailed: "Сейчас не удалось привязать карту. Попробуйте позже.",
   },
   onboarding: {
     phoneComputeUnit: "ед. мощности",
@@ -5499,6 +5503,7 @@ export const ru: RuMessages = {
     thisWeek: "Эта неделя",
     checkInUnconfirmed: "Статус отметки не подтверждён",
     checkInUnavailable: "Отметка недоступна",
+    checkInFailed: "Сейчас не удалось отметиться. Попробуйте позже.",
     checkInCta: "Отметиться · +2.00\u00A0UVT",
     balance: "Баланс",
     points: "UVT",
@@ -5524,6 +5529,7 @@ export const ru: RuMessages = {
       daysLeft: "Ещё {n} дн.",
       dayLabel: "День {n}",
       claimedDay: "Награда за день {n} получена",
+      claimFailed: "Сейчас не удалось получить. Попробуйте позже.",
       badgeLabel: "Значок",
       rewardPoints: "Очки",
       rewardSpin: "Вращения",
@@ -5556,6 +5562,7 @@ export const ru: RuMessages = {
       use: "Использовать 1",
       empty: "Карт восстановления нет",
       restored: "Серия восстановлена",
+      useFailed: "Сейчас не удалось восстановить серию. Попробуйте позже.",
       onlyWhenBroken: "Карта восстановления работает только после пропуска дня.",
     },
     topStreakers: {

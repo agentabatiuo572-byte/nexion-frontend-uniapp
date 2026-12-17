@@ -178,7 +178,7 @@ function claimFeedback(outcome: Awaited<ReturnType<typeof voucher.claimFromSheet
     if (vouchers.value.length === 0) hide();
     toast.error(refusal === "H7_VOUCHER_INVENTORY_EXHAUSTED" ? t.value.voucher.claimExhausted
       : refusal ? t.value.voucher.claimUnavailable
-      : voucher.remoteStatus === 'ready' ? t.value.promotion.eventVoucherUnavailable : t.value.authOtp.errorServiceUnavailable);
+      : voucher.remoteStatus === 'ready' ? t.value.promotion.eventVoucherUnavailable : t.value.voucher.claimFailed);
   }
   if (outcome === "cooldown") toast.info(t.value.voucher.claimChecking);
 }

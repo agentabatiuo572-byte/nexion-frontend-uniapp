@@ -2101,6 +2101,8 @@ export const fil: Messages = {
       joinedTitle: "Sumali sa «{name}»",
       joinedBody: "Awtomatikong sinusubaybayan · bumalik para mag-claim kapag tapos na.",
       claimedTitle: "+{n}\u00A0UVT naidagdag",
+      joinFailed: "Hindi makasali ngayon. Subukan ulit mamaya.",
+      claimFailed: "Hindi ma-claim ngayon. Subukan ulit mamaya.",
       discountClaimedTitle: "Na-claim ang discount",
     },
     progressLabel: "Progreso",
@@ -2380,6 +2382,7 @@ export const fil: Messages = {
     claimRetry: "I-claim muli",
     claimExhausted: "Ubos na ang voucher na ito",
     claimUnavailable: "Hindi pa ma-claim ang voucher na ito ngayon",
+    claimFailed: "Hindi ma-claim ngayon. Subukan ulit mamaya.",
   },
   rewards: {
     title: "Aking mga reward",
@@ -3055,6 +3058,7 @@ export const fil: Messages = {
     formSubmitDisabled: "Punan lahat ng field",
     formDisclaimer: "Para lang sa pag-link, pag-set ng default card at pag-unlink ang card na pang-test. Hindi ito sinisingil sa checkout. Itinatabi ang brand ng card, huling apat na digit, expiry date at pangalan ng cardholder. Sa page na ito lang pinoproseso ang buong numero ng card at CVV, at hindi ito ipinapadala o iniimbak.",
     bindToast: "Na-link ang {brand} •••• {last4}",
+    bindFailed: "Hindi ma-link ang card ngayon. Subukan ulit mamaya.",
   },
   onboarding: {
     phoneComputeUnit: "compute point",
@@ -5480,6 +5484,7 @@ export const fil: Messages = {
     thisWeek: "Linggong ito",
     checkInUnconfirmed: "Hindi kumpirmado ang status ng check-in",
     checkInUnavailable: "Hindi available ang check-in",
+    checkInFailed: "Hindi makapag-check in ngayon. Subukan ulit mamaya.",
     checkInCta: "Mag-check in · +2.00\u00A0UVT",
     balance: "Balanse",
     points: "UVT",
@@ -5505,6 +5510,7 @@ export const fil: Messages = {
       daysLeft: "{n}d pa",
       dayLabel: "Araw {n}",
       claimedDay: "Na-claim: milestone araw {n}",
+      claimFailed: "Hindi ma-claim ngayon. Subukan ulit mamaya.",
       badgeLabel: "Badge",
       rewardPoints: "Points",
       rewardSpin: "Ticket ng spin",
@@ -5537,6 +5543,7 @@ export const fil: Messages = {
       use: "Gumamit ng 1",
       empty: "Walang available na pansalba ng streak",
       restored: "Naibalik ang streak",
+      useFailed: "Hindi maibalik ang streak ngayon. Subukan ulit mamaya.",
       onlyWhenBroken: "Gumagana lang ang pansalba ng streak kapag may araw kang na-miss.",
     },
     topStreakers: {

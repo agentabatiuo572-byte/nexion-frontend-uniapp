@@ -2101,6 +2101,8 @@ export const id: Messages = {
       joinedTitle: "Bergabung di “{name}”",
       joinedBody: "Progres tercatat otomatis · kembali ke sini untuk klaim setelah selesai.",
       claimedTitle: "+{n}\u00A0UVT masuk",
+      joinFailed: "Belum bisa ikut saat ini. Coba lagi nanti.",
+      claimFailed: "Belum bisa diklaim saat ini. Coba lagi nanti.",
       discountClaimedTitle: "Diskon diklaim",
     },
     progressLabel: "Progres",
@@ -2380,6 +2382,7 @@ export const id: Messages = {
     claimRetry: "Klaim ulang",
     claimExhausted: "Voucher ini sudah habis diklaim",
     claimUnavailable: "Voucher ini belum bisa diklaim saat ini",
+    claimFailed: "Belum bisa diklaim saat ini. Coba lagi nanti.",
   },
   rewards: {
     title: "Hadiah saya",
@@ -3055,6 +3058,7 @@ export const id: Messages = {
     formSubmitDisabled: "Lengkapi semua kolom",
     formDisclaimer: "Kartu uji hanya mendukung penautan, pengaturan kartu utama, dan pelepasan tautan. Kartu tidak ditagih saat checkout. Merek kartu, 4 digit terakhir, masa berlaku, dan nama pemegang kartu disimpan. Nomor kartu lengkap dan CVV hanya diproses di halaman ini dan tidak dikirim atau disimpan.",
     bindToast: "{brand} •••• {last4} ditautkan",
+    bindFailed: "Kartu belum bisa ditautkan saat ini. Coba lagi nanti.",
   },
   onboarding: {
     phoneComputeUnit: "poin komputasi",
@@ -5480,6 +5484,7 @@ export const id: Messages = {
     thisWeek: "Minggu ini",
     checkInUnconfirmed: "Status check-in belum terkonfirmasi",
     checkInUnavailable: "Check-in tidak tersedia",
+    checkInFailed: "Belum bisa check-in saat ini. Coba lagi nanti.",
     checkInCta: "Check-in · +2.00\u00A0UVT",
     balance: "Saldo",
     points: "UVT",
@@ -5505,6 +5510,7 @@ export const id: Messages = {
       daysLeft: "{n} hari lagi",
       dayLabel: "Hari ke-{n}",
       claimedDay: "Pencapaian hari ke-{n} diklaim",
+      claimFailed: "Belum bisa diklaim saat ini. Coba lagi nanti.",
       badgeLabel: "Lencana",
       rewardPoints: "Poin",
       rewardSpin: "Tiket putar",
@@ -5537,6 +5543,7 @@ export const id: Messages = {
       use: "Pakai 1 kartu",
       empty: "Belum ada kartu penyelamat",
       restored: "Check-in beruntun dipulihkan",
+      useFailed: "Belum bisa memulihkan check-in beruntun saat ini. Coba lagi nanti.",
       onlyWhenBroken: "Kartu penyelamat hanya bisa dipakai setelah Anda melewatkan satu hari.",
     },
     topStreakers: {

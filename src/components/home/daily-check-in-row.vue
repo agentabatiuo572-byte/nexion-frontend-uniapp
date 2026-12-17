@@ -131,7 +131,7 @@ async function checkIn() {
     const result = await faucet.checkInRemote();
     if (!visible || scope !== `${app.accountKey}:${app.accountBindingEpoch}:${visit}`) return;
     if (result.ok) { rewardFeedback.value = dailyCheckInSuccessCopy(result, t.value.daily); filledToday.value = true; }
-    else { toast.error(result.reason === 'B1_COVERAGE_BELOW_REDLINE' ? t.value.binary.blockReasons.COVERAGE_BELOW_REDLINE : result.reason === 'B1_COVERAGE_DATA_UNAVAILABLE' ? t.value.binary.blockReasons.B1_COVERAGE_UNRELIABLE : t.value.authOtp.errorServiceUnavailable); }
+    else { toast.error(result.reason === 'B1_COVERAGE_BELOW_REDLINE' ? t.value.binary.blockReasons.COVERAGE_BELOW_REDLINE : result.reason === 'B1_COVERAGE_DATA_UNAVAILABLE' ? t.value.binary.blockReasons.B1_COVERAGE_UNRELIABLE : t.value.daily.checkInFailed); }
   } finally { submitting.value = false; }
 }
 </script>

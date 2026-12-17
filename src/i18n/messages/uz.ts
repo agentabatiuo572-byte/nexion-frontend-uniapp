@@ -2101,6 +2101,8 @@ export const uz: Messages = {
       joinedTitle: "Qoʻshildingiz: «{name}»",
       joinedBody: "Jarayon avtomatik kuzatiladi · tugagach, mukofotni olish uchun qayting.",
       claimedTitle: "+{n}\u00A0UVT tushdi",
+      joinFailed: "Hozir qatnashib boʻlmadi. Keyinroq urinib koʻring.",
+      claimFailed: "Hozir olib boʻlmadi. Keyinroq urinib koʻring.",
       discountClaimedTitle: "Chegirma olindi",
     },
     progressLabel: "Bajarilish",
@@ -2380,6 +2382,7 @@ export const uz: Messages = {
     claimRetry: "Qayta olish",
     claimExhausted: "Bu vaucherlar tugadi",
     claimUnavailable: "Bu vaucherni hozir olib boʻlmaydi",
+    claimFailed: "Hozir olib boʻlmadi. Keyinroq urinib koʻring.",
   },
   rewards: {
     title: "Mukofotlarim",
@@ -3055,6 +3058,7 @@ export const uz: Messages = {
     formSubmitDisabled: "Hammasini toʻldiring",
     formDisclaimer: "Sinov kartalari faqat ulash, asosiy karta tanlash va uzish uchun. Xarid paytida ulardan pul yechilmaydi. Karta brendi, oxirgi 4 raqami, amal muddati va egasining ismi saqlanadi. Toʻliq karta raqami va CVV faqat shu sahifada ishlanadi, yuborilmaydi va saqlanmaydi.",
     bindToast: "Ulandi: {brand} •••• {last4}",
+    bindFailed: "Hozir kartani ulab boʻlmadi. Keyinroq urinib koʻring.",
   },
   onboarding: {
     phoneComputeUnit: "quvvat balli",
@@ -5480,6 +5484,7 @@ export const uz: Messages = {
     thisWeek: "Shu hafta",
     checkInUnconfirmed: "Belgilanish holati tasdiqlanmadi",
     checkInUnavailable: "Belgilanish mavjud emas",
+    checkInFailed: "Hozir belgilanib boʻlmadi. Keyinroq urinib koʻring.",
     checkInCta: "Belgilanish · +2.00\u00A0UVT",
     balance: "Balans",
     points: "UVT",
@@ -5505,6 +5510,7 @@ export const uz: Messages = {
       daysLeft: "Yana {n} kun",
       dayLabel: "{n}-kun",
       claimedDay: "{n}-kun marrasi olindi",
+      claimFailed: "Hozir olib boʻlmadi. Keyinroq urinib koʻring.",
       badgeLabel: "Nishon",
       rewardPoints: "Ballar",
       rewardSpin: "Aylantirishlar",
@@ -5537,6 +5543,7 @@ export const uz: Messages = {
       use: "1 ta ishlatish",
       empty: "Himoya kartalari yoʻq",
       restored: "Ketma-ketlik tiklandi",
+      useFailed: "Hozir ketma-ketlikni tiklab boʻlmadi. Keyinroq urinib koʻring.",
       onlyWhenBroken: "Himoya kartasi faqat bir kun oʻtkazib yuborilganda ishlaydi.",
     },
     topStreakers: {

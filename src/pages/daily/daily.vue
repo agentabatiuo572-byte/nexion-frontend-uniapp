@@ -622,7 +622,7 @@ async function handleCheckIn() {
   // 写闸:账号今日签到状态**本次已确认**才允许发写请求(见 checkInStateConfirmed)。
   // 只靠 aria-disabled 不够——键盘合成 click、程序化调用都会绕过属性闸。
   if (!checkInStateConfirmed.value) {
-    toast.error(t.value.authOtp.errorServiceUnavailable);
+    toast.error(t.value.daily.checkInFailed);
     return;
   }
   if (lastSignedToday.value || remoteRefreshing.value || checkInSubmitting.value) return;
@@ -640,7 +640,7 @@ async function handleCheckIn() {
           ? t.value.binary.blockReasons.COVERAGE_BELOW_REDLINE
           : remote.reason === "B1_COVERAGE_DATA_UNAVAILABLE"
             ? t.value.binary.blockReasons.B1_COVERAGE_UNRELIABLE
-            : t.value.authOtp.errorServiceUnavailable);
+            : t.value.daily.checkInFailed);
         return;
       }
       // The rising reward replaces the success toast (07 签到成功奖励).
@@ -702,7 +702,7 @@ async function handleClaimMilestone(m: Milestone) {
   }
   if (remoteApiEnabled) {
     if (!await faucet.claimMilestoneRemote(m.day)) {
-      toast.error(t.value.authOtp.errorServiceUnavailable);
+      toast.error(t.value.daily.milestones.claimFailed);
       return;
     }
     toast.success(m.rewardText ?? dailyMilestoneRewardText(
@@ -766,7 +766,7 @@ async function handleUseSaver() {
     saverSubmitting.value = true;
     try {
       if (await faucet.useSaverRemote()) toast.success(t.value.daily.saver.restored, "");
-      else toast.error(t.value.authOtp.errorServiceUnavailable);
+      else toast.error(t.value.daily.saver.useFailed);
     } finally {
       saverSubmitting.value = false;
     }
