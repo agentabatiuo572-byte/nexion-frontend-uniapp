@@ -77,8 +77,8 @@
         <view class="dly-sv dly-sv--br">
           <view class="dly-stk" aria-hidden="true"><view class="dly-stk__a" /><view class="dly-stk__b"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg></view><text class="dly-stk__n">×{{ dailyFactsVisible ? faucet.streakSavers : '—' }}</text></view>
           <view class="dly-svt"><text class="dly-svt__h">{{ t.daily.saver.label }}</text><text>{{ saverHeadlineText }}</text><text>{{ dailyFactsVisible ? saverCountText : '—' }}</text></view>
-          <view class="dly-svb-hit" role="button" tabindex="0" :aria-disabled="!streakBroken || remoteRefreshing || saverSubmitting ? 'true' : 'false'" @click="handleUseSaver" @keydown.enter.prevent="handleUseSaver" @keydown.space.prevent="handleUseSaver">
-            <view class="dly-svb nx-frosted-button dly-svb--on" :class="{ 'dly-svb--off': remoteRefreshing || saverSubmitting }"><text>{{ t.daily.saver.use }}</text></view>
+          <view class="dly-svb-hit" role="button" tabindex="0" :aria-disabled="!streakBroken || remoteRefreshing || saverSubmitting || saverUnresolved ? 'true' : 'false'" @click="handleUseSaver" @keydown.enter.prevent="handleUseSaver" @keydown.space.prevent="handleUseSaver">
+            <view class="dly-svb nx-frosted-button dly-svb--on" :class="{ 'dly-svb--off': remoteRefreshing || saverSubmitting || saverUnresolved }"><text>{{ t.daily.saver.use }}</text></view>
           </view>
         </view>
       </view>
@@ -113,7 +113,8 @@
                 </view>
                 <view class="dly-tk__pf" />
                 <view class="dly-tk__sb">
-                  <view v-if="isMilestoneUnlocked(m) && !isMilestoneClaimed(m)" class="dly-claim active:opacity-85" role="button" tabindex="0" aria-disabled="false" @click="handleClaimMilestone(m)" @keydown.enter.prevent="handleClaimMilestone(m)" @keydown.space.prevent="handleClaimMilestone(m)"><text>{{ t.daily.milestones.claim }}</text></view>
+                  <text v-if="unresolvedMilestones.has(m.day)" class="dly-tk__st" role="status">{{ t.topupFlow.confirming }}</text>
+                  <view v-else-if="isMilestoneUnlocked(m) && !isMilestoneClaimed(m)" class="dly-claim active:opacity-85" role="button" tabindex="0" aria-disabled="false" @click="handleClaimMilestone(m)" @keydown.enter.prevent="handleClaimMilestone(m)" @keydown.space.prevent="handleClaimMilestone(m)"><text>{{ t.daily.milestones.claim }}</text></view>
                   <view v-else class="dly-tk__st" role="button" tabindex="0" aria-disabled="true" @click="handleClaimMilestone(m)" @keydown.enter.prevent="handleClaimMilestone(m)" @keydown.space.prevent="handleClaimMilestone(m)">
                     <text v-if="isMilestoneClaimed(m)">{{ t.daily.milestones.claimed }}</text>
                     <text v-else-if="m.day === nextLockedDay" class="dly-tk__nxt">{{ daysLeftText(m.day) }}</text>
@@ -275,6 +276,8 @@ import { useLocaleStore } from "@/store/locale";
 import { dateLocale, fmt } from "@/i18n/format";
 import { formatTrialDateTime } from "@/lib/trial-date";
 import { useNexFaucet } from "@/store/nex-faucet";
+import type { CommandOutcome } from "@/api/errors";
+import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { useApp } from "@/store/app";
 import { useBills } from "@/store/bills";
 import { resolveWalletBillMemo } from "@/lib/wallet-bill-display";
@@ -405,12 +408,20 @@ const checkInUnavailableText = computed(() => faucet.remoteReadDenial
 let dailyRefreshRequest = 0;
 useAutoRecovery({ failed: () => remoteApiEnabled && bills.summaryStatus === "error" && !bills.summaryDenied, retry: () => refreshLedger(true), retryNotBefore: bills.summaryRetryNotBefore });
 useAutoRecovery({ failed: () => remoteApiEnabled && !useSlotActionSheet().open && app.remoteFleetStatus === "error", retry: () => refreshBalance(false) });
+// Also reads on while a command's result is unknown, until a read shows it (03 §3.5.2).
+const hasUnresolvedCommand = computed(() => faucet.unresolvedCommands.length > 0);
+const saverUnresolved = computed(() => faucet.unresolvedCommands.some((command) => command.kind === "saver"));
+const unresolvedMilestones = computed(() => new Set(faucet.unresolvedCommands
+  .flatMap((command) => command.kind === "milestone" ? [command.day] : [])));
 useAutoRecovery({
-  failed: () => remoteApiEnabled && !remoteRefreshing.value && faucet.remoteReadState === "error" && faucet.remoteReadRetryable,
+  failed: () => remoteApiEnabled && !remoteRefreshing.value
+    && (faucet.remoteReadState === "error" && faucet.remoteReadRetryable || hasUnresolvedCommand.value),
   denied: () => !!faucet.remoteReadDenial,
   retry: () => refreshDaily(false),
   retryOnPullOrReconnect: () => refreshDaily(true),
   retryNotBefore: faucet.retryNotBefore,
+  repeatMs: 30_000,
+  repeatWhile: () => hasUnresolvedCommand.value,
 });
 async function refreshDaily(allowDenied = false) {
   if (!remoteApiEnabled || !remoteSessionReady.value || !pageActive || remoteRefreshing.value) return;
@@ -634,6 +645,10 @@ async function handleCheckIn() {
     try {
       const remote = await faucet.checkInRemote();
       if (!pageActive || pageVisit !== submittingVisit || app.accountKey !== walletAccountKey || app.accountBindingEpoch !== walletAccountEpoch) return;
+      if (remote.readBack) {
+        tellCommand({ kind: "checkIn" }, remote.readBack);
+        return;
+      }
       if (!remote.ok) {
         toast.error(remote.reason === "B1_COVERAGE_BELOW_REDLINE"
           ? t.value.binary.blockReasons.COVERAGE_BELOW_REDLINE
@@ -689,6 +704,34 @@ async function handleCheckIn() {
   playCheckInSuccess(streakBefore, r.gained, r.multiplier, dailyCheckInSuccessCopy(r, t.value.daily).body);
 }
 
+/** One message for the result of a command, whether it came back at once or a later read showed it. */
+function tellCommand(command: { kind: "checkIn" } | { kind: "saver" } | { kind: "milestone"; day: number }, outcome: CommandOutcome) {
+  if (outcome === "unknown") {
+    toast.info(t.value.ui.resultChecking);
+    return;
+  }
+  const done = outcome === "done";
+  if (command.kind === "checkIn") {
+    if (!done) { toast.error(t.value.daily.checkInFailed); return; }
+    toast.success(t.value.daily.checkedInShort, fmt(t.value.daily.streakSummary, { n: streak.value }));
+    void refreshLedger(true);
+    void refreshBalance(false);
+  } else if (command.kind === "saver") {
+    if (done) toast.success(t.value.daily.saver.restored, "");
+    else toast.error(t.value.daily.saver.useFailed);
+  } else {
+    if (!done) { toast.error(t.value.daily.milestones.claimFailed); return; }
+    toast.success(milestones.value.find((item) => item.day === command.day)?.rewardText ?? t.value.daily.milestones.claimed,
+      fmt(t.value.daily.milestones.claimedDay, { n: command.day }));
+    void refreshLedger(true);
+  }
+}
+watch(() => faucet.settledCommands, (settled) => {
+  if (!pageActive) return;
+  // The badge shelf tells its own activations.
+  for (const { command, done } of settled) if (command.kind !== "powerUp") tellCommand(command, done ? "done" : "refused");
+});
+
 async function handleClaimMilestone(m: Milestone) {
   if (!dailyFactsReady.value) return;
   if (isMilestoneClaimed(m)) {
@@ -700,14 +743,9 @@ async function handleClaimMilestone(m: Milestone) {
     return;
   }
   if (remoteApiEnabled) {
-    if (!await faucet.claimMilestoneRemote(m.day)) {
-      toast.error(t.value.daily.milestones.claimFailed);
-      return;
-    }
-    toast.success(m.rewardText ?? dailyMilestoneRewardText(
-      { rewardType: m.reward.type, rewardAmount: m.reward.amount, badgeCode: null }, milestoneRewardLabels.value,
-    ), fmt(t.value.daily.milestones.claimedDay, { n: m.day }));
-    void refreshLedger(true);
+    const accountScope = captureAccountScope();
+    const outcome = await faucet.claimMilestoneRemote(m.day);
+    if (isCurrentAccountScope(accountScope)) tellCommand({ kind: "milestone", day: m.day }, outcome);
     return;
   }
   const gainedNex = m.reward.type === "uvt" ? m.reward.amount : 0;
@@ -762,10 +800,11 @@ async function handleUseSaver() {
   if (!dailyFactsReady.value) return;
   if (!streakBroken.value || remoteRefreshing.value || saverSubmitting.value) return;
   if (remoteApiEnabled) {
+    const accountScope = captureAccountScope();
     saverSubmitting.value = true;
     try {
-      if (await faucet.useSaverRemote()) toast.success(t.value.daily.saver.restored, "");
-      else toast.error(t.value.daily.saver.useFailed);
+      const outcome = await faucet.useSaverRemote();
+      if (isCurrentAccountScope(accountScope)) tellCommand({ kind: "saver" }, outcome);
     } finally {
       saverSubmitting.value = false;
     }

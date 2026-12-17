@@ -406,7 +406,7 @@ export const demoStreakMilestones=[[3,'UVT',5,null],[7,'UVT',15,null],[14,'USDT'
 
 // Check-in badge scenes (powerUpState): the opening streak and the badges already activated by then.
 export const demoBadgeScenes={ready:[18,[1]],first:[0,[]],near:[6,[]],'two-ready':[15,[]],all:[32,[1,2,3]],rebuilt:[2,[1,2]],
-  pending:[18,[1,2]],single:[18,[]],failed:[18,[1]],slow:[15,[]]};
+  pending:[18,[1,2]],single:[18,[]],failed:[18,[1]],slow:[15,[]],fourth:[60,[1,2,3]]};
 
 export function initializeDemoWalletHistory(state,accountAt) {
   state.walletLegacySeed??=false;

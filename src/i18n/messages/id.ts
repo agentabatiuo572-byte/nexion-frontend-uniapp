@@ -3367,6 +3367,7 @@ export const id: Messages = {
   },
   ui: {
     refreshFailed: "Gagal memuat ulang. Coba lagi nanti.",
+    resultChecking: "Hasil sedang dikonfirmasi. Diperbarui otomatis setelah dikonfirmasi.",
     loadMoreFailed: "Gagal memuat lebih banyak. Coba lagi nanti.",
     loading: "Memuat…",
     networkDisconnected: "Koneksi jaringan terputus.",

@@ -3386,6 +3386,7 @@ export const ru: RuMessages = {
   },
   ui: {
     refreshFailed: "Не удалось обновить. Попробуйте позже.",
+    resultChecking: "Подтверждаем результат. Обновится автоматически.",
     loadMoreFailed: "Не удалось загрузить ещё. Попробуйте позже.",
     loading: "Загрузка…",
     networkDisconnected: "Соединение с сетью потеряно.",

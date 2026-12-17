@@ -5,6 +5,7 @@ import { normalizeAccountKey } from "./account-cloud";
 import { readAccountRow, writeAccountRow } from "./account-scoped-storage";
 import { isReadAuthorizationDenial, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
+import { isAmbiguousOutcome, type CommandOutcome } from "@/api/errors";
 
 /**
  * Event-quest store — ported from Nexion-prototype/lib/store/event-quest.ts
@@ -79,32 +80,39 @@ export const useEventQuest = defineStore("eventQuest", () => {
     }
   }
 
-  async function joinRemote(id: string): Promise<boolean> {
-    if (!remoteApiEnabled) return join(id);
+  /** A refusal is final; with no answer, one read shows whether the command took effect. */
+  async function failedOutcome(cause: unknown, request: RemoteAccountRequest, shown: () => boolean): Promise<CommandOutcome> {
+    if (!isAmbiguousOutcome(cause)) return "refused";
+    if (!await refreshRemote(request)) return "unknown";
+    return shown() ? "done" : "refused";
+  }
+
+  async function joinRemote(id: string): Promise<CommandOutcome> {
+    if (!remoteApiEnabled) return join(id) ? "done" : "refused";
     const request = remoteAccountEpoch.snapshot();
     try {
       await eventsApi.join(id, `h4-event-join:${id}`);
-      if (!remoteAccountEpoch.isCurrent(request)) return false;
+      if (!remoteAccountEpoch.isCurrent(request)) return "refused";
       joinedMap[id] = true;
       await refreshRemote(request);
-      return remoteAccountEpoch.isCurrent(request);
-    } catch {
-      return false;
+      return "done";
+    } catch (cause) {
+      return failedOutcome(cause, request, () => isJoined(id));
     }
   }
 
-  async function claimRemote(id: string): Promise<boolean> {
-    if (!remoteApiEnabled) return claim(id);
+  async function claimRemote(id: string): Promise<CommandOutcome> {
+    if (!remoteApiEnabled) return claim(id) ? "done" : "refused";
     const request = remoteAccountEpoch.snapshot();
     try {
       await eventsApi.claim(id, `h4-event-claim:${id}`);
-      if (!remoteAccountEpoch.isCurrent(request)) return false;
+      if (!remoteAccountEpoch.isCurrent(request)) return "refused";
       joinedMap[id] = true;
       claimedMap[id] = true;
       await refreshRemote(request);
-      return remoteAccountEpoch.isCurrent(request);
-    } catch {
-      return false;
+      return "done";
+    } catch (cause) {
+      return failedOutcome(cause, request, () => isClaimed(id));
     }
   }
 

@@ -65,12 +65,15 @@ let visible = true, visit = 0;
 const ready = computed(() => remoteApiEnabled && (faucet.remoteReadState === 'ready'
   || (['loading','error'].includes(faucet.remoteReadState) && faucet.remoteHasSnapshot)));
 const checked = computed(() => ready.value && faucet.remoteCheckedInToday);
+// A check-in whose result never came back: the row says so and leads to the check-in page until a read shows it.
+const unresolvedCheckIn = computed(() => faucet.unresolvedCommands.some((command) => command.kind === 'checkIn'));
 // A kept snapshot looks the same while it re-reads or waits out a transient failure (R1); only a refusal or no snapshot changes it.
-const refreshingSnapshot = computed(() => faucet.remoteHasSnapshot
+const refreshingSnapshot = computed(() => faucet.remoteHasSnapshot && !unresolvedCheckIn.value
   && (faucet.remoteReadState === 'loading' || faucet.remoteReadState === 'error' && faucet.remoteReadRetryable));
-const canCheckIn = computed(() => remoteApiEnabled && (faucet.remoteReadState === 'ready' || refreshingSnapshot.value));
+const canCheckIn = computed(() => remoteApiEnabled && !unresolvedCheckIn.value && (faucet.remoteReadState === 'ready' || refreshingSnapshot.value));
 // A temporary first-read failure recovers on its own (03 §3.5.2): the row keeps its unknown placeholder and 查看签到.
-const showUnconfirmed = computed(() => faucet.remoteReadState === 'error' && !faucet.remoteHasSnapshot && !faucet.remoteReadRetryable);
+const showUnconfirmed = computed(() => unresolvedCheckIn.value
+  || faucet.remoteReadState === 'error' && !faucet.remoteHasSnapshot && !faucet.remoteReadRetryable);
 const baseReward = computed(() => dailyBaseReward(faucet.remoteRules));
 const checkInLabel = computed(() => !canCheckIn.value ? copy.value.viewDaily : checked.value ? copy.value.checkedIn : copy.value.checkIn);
 const days = computed(() => {
@@ -103,11 +106,22 @@ const railFill = computed(() => {
 });
 function refresh(maxAgeMs = 10_000) { if (visible && remoteApiEnabled) void faucet.ensureRemote(maxAgeMs); }
 useAutoRecovery({
-  failed: () => faucet.remoteReadState === 'error' && faucet.remoteReadRetryable,
+  failed: () => faucet.remoteReadState === 'error' && faucet.remoteReadRetryable || faucet.unresolvedCommands.length > 0,
   denied: () => !!faucet.remoteReadDenial,
   retry: () => faucet.ensureRemote(),
   retryOnPullOrReconnect: () => faucet.recoverDeniedRead(),
   retryNotBefore: faucet.retryNotBefore,
+  repeatMs: 30_000,
+  repeatWhile: () => faucet.unresolvedCommands.length > 0,
+});
+/** The check-in result, whether it came back at once or a later read showed it. */
+function tellCheckIn(done: boolean) {
+  if (done) { toast.success(t.value.daily.checkedInShort, fmt(t.value.daily.streakSummary, { n: faucet.signInStreak })); filledToday.value = true; }
+  else toast.error(t.value.daily.checkInFailed);
+}
+watch(() => faucet.settledCommands, (settled) => {
+  const checkIn = visible ? settled.find(({ command }) => command.kind === 'checkIn') : undefined;
+  if (checkIn) tellCheckIn(checkIn.done);
 });
 function openDaily() {
   if (!visible) return;
@@ -131,6 +145,8 @@ async function checkIn() {
     const result = await faucet.checkInRemote();
     if (!visible || scope !== `${app.accountKey}:${app.accountBindingEpoch}:${visit}`) return;
     if (result.ok) { rewardFeedback.value = dailyCheckInSuccessCopy(result, t.value.daily); filledToday.value = true; }
+    else if (result.readBack === 'unknown') toast.info(t.value.ui.resultChecking);
+    else if (result.readBack) tellCheckIn(result.readBack === 'done');
     else { toast.error(result.reason === 'B1_COVERAGE_BELOW_REDLINE' ? t.value.binary.blockReasons.COVERAGE_BELOW_REDLINE : result.reason === 'B1_COVERAGE_DATA_UNAVAILABLE' ? t.value.binary.blockReasons.B1_COVERAGE_UNRELIABLE : t.value.daily.checkInFailed); }
   } finally { submitting.value = false; }
 }

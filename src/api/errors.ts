@@ -151,6 +151,9 @@ export function isAmbiguousOutcome(error: unknown): boolean {
   }
 }
 
+/** What a page may say about a command: the server's answer, or not known yet. */
+export type CommandOutcome = "done" | "refused" | "unknown";
+
 /** Opt-in for session/phone commands whose envelope code carries an HTTP status. */
 export function isAmbiguousEnvelopeOutcome(error: unknown): boolean {
   return isAmbiguousOutcome(error instanceof ApiError && error.kind === "business"
