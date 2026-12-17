@@ -1150,10 +1150,10 @@ body {
 }
 /* Bank payment page hosted inside an H5 page (Lite cashiers: wallet top-up and purchase payment), after the scroll-edge look of
    iOS 26: no bar surface anywhere. The bank page runs to the top of the screen and the title and close button float on it, over
-   a frost with no edge (it replaces the status-bar material here): clear 28px below the bar, then four blur bands, each starting
-   higher and stronger than the one before, under a wash of the page colour that is strong enough behind the bar's text to keep
-   it readable on a QR code. The bank page ends above the floating button, so nothing in it is covered, and its lower edge fades
-   into the page colour. The bank page is a light page in both themes, so the page colour is white and the cashier uses the light
+   a frost with no edge (it replaces the status-bar material here). From 44px below the bar it grows towards the top: four
+   blur bands, each starting higher and stronger than the one before, under a wash of the page colour that is about 40% behind
+   the title and 62% at the top. Every layer eases in along a smoothstep curve (9–11 stops), so no layer shows where it starts.
+   The bank page ends above the floating button, so nothing in it is covered, and its lower edge fades into the page colour. The bank page is a light page in both themes, so the page colour is white and the cashier uses the light
    values of the tokens in it, with data-theme="light" on the bar for the close button's light glass. Only the close button takes
    touches in the bar; the bar sits under the status bar's indicators (z110). */
 .nx-bankpage { position: fixed; inset: 0; z-index: 955; display: flex; flex-direction: column; background: #fff; color: var(--v5-ink);
@@ -1165,13 +1165,13 @@ body {
 .nx-bankpage__close::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
 .nx-bankpage__mid { min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
 .nx-bankpage__title { font: 600 var(--ui-type-nav-title)/var(--ui-type-nav-title-lh) var(--font-v5); }
-.nx-bankpage__frost { position: absolute; z-index: -1; inset: 0 0 -28px; }
+.nx-bankpage__frost { position: absolute; z-index: -1; inset: 0 0 -44px; }
 .nx-bankpage__frost > *, .nx-bankpage__frost::after { position: absolute; inset: 0; }
-.nx-bankpage__frost > :nth-child(1) { backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); mask-image: linear-gradient(to top, transparent, #000 12px); -webkit-mask-image: linear-gradient(to top, transparent, #000 12px); }
-.nx-bankpage__frost > :nth-child(2) { bottom: 5px; backdrop-filter: blur(6px) saturate(125%); -webkit-backdrop-filter: blur(6px) saturate(125%); mask-image: linear-gradient(to top, transparent, #000 16px); -webkit-mask-image: linear-gradient(to top, transparent, #000 16px); }
-.nx-bankpage__frost > :nth-child(3) { bottom: 12px; backdrop-filter: blur(12px) saturate(140%); -webkit-backdrop-filter: blur(12px) saturate(140%); mask-image: linear-gradient(to top, transparent, #000 20px); -webkit-mask-image: linear-gradient(to top, transparent, #000 20px); }
-.nx-bankpage__frost > :nth-child(4) { bottom: 20px; backdrop-filter: blur(24px) saturate(150%); -webkit-backdrop-filter: blur(24px) saturate(150%); mask-image: linear-gradient(to top, transparent, #000 26px); -webkit-mask-image: linear-gradient(to top, transparent, #000 26px); }
-.nx-bankpage__frost::after { content: ""; background: linear-gradient(to top, transparent, rgb(255 255 255 / .18) 7px, rgb(255 255 255 / .5) 17px, rgb(255 255 255 / .8) 28px, rgb(255 255 255 / .86)); }
+.nx-bankpage__frost > :nth-child(1) { backdrop-filter: blur(1px); -webkit-backdrop-filter: blur(1px); mask-image: linear-gradient(to top, transparent 0px, rgb(0 0 0 / 0.043) 3px, rgb(0 0 0 / 0.156) 6px, rgb(0 0 0 / 0.316) 9px, rgb(0 0 0 / 0.5) 12px, rgb(0 0 0 / 0.684) 15px, rgb(0 0 0 / 0.844) 18px, rgb(0 0 0 / 0.957) 21px, #000 24px); -webkit-mask-image: linear-gradient(to top, transparent 0px, rgb(0 0 0 / 0.043) 3px, rgb(0 0 0 / 0.156) 6px, rgb(0 0 0 / 0.316) 9px, rgb(0 0 0 / 0.5) 12px, rgb(0 0 0 / 0.684) 15px, rgb(0 0 0 / 0.844) 18px, rgb(0 0 0 / 0.957) 21px, #000 24px); }
+.nx-bankpage__frost > :nth-child(2) { bottom: 6px; backdrop-filter: blur(4px) saturate(120%); -webkit-backdrop-filter: blur(4px) saturate(120%); mask-image: linear-gradient(to top, transparent 0px, rgb(0 0 0 / 0.043) 5px, rgb(0 0 0 / 0.156) 9px, rgb(0 0 0 / 0.316) 14px, rgb(0 0 0 / 0.5) 18px, rgb(0 0 0 / 0.684) 23px, rgb(0 0 0 / 0.844) 27px, rgb(0 0 0 / 0.957) 32px, #000 36px); -webkit-mask-image: linear-gradient(to top, transparent 0px, rgb(0 0 0 / 0.043) 5px, rgb(0 0 0 / 0.156) 9px, rgb(0 0 0 / 0.316) 14px, rgb(0 0 0 / 0.5) 18px, rgb(0 0 0 / 0.684) 23px, rgb(0 0 0 / 0.844) 27px, rgb(0 0 0 / 0.957) 32px, #000 36px); }
+.nx-bankpage__frost > :nth-child(3) { bottom: 18px; backdrop-filter: blur(10px) saturate(135%); -webkit-backdrop-filter: blur(10px) saturate(135%); mask-image: linear-gradient(to top, transparent 0px, rgb(0 0 0 / 0.043) 6px, rgb(0 0 0 / 0.156) 12px, rgb(0 0 0 / 0.316) 18px, rgb(0 0 0 / 0.5) 24px, rgb(0 0 0 / 0.684) 30px, rgb(0 0 0 / 0.844) 36px, rgb(0 0 0 / 0.957) 42px, #000 48px); -webkit-mask-image: linear-gradient(to top, transparent 0px, rgb(0 0 0 / 0.043) 6px, rgb(0 0 0 / 0.156) 12px, rgb(0 0 0 / 0.316) 18px, rgb(0 0 0 / 0.5) 24px, rgb(0 0 0 / 0.684) 30px, rgb(0 0 0 / 0.844) 36px, rgb(0 0 0 / 0.957) 42px, #000 48px); }
+.nx-bankpage__frost > :nth-child(4) { bottom: 36px; backdrop-filter: blur(20px) saturate(150%); -webkit-backdrop-filter: blur(20px) saturate(150%); mask-image: linear-gradient(to top, transparent 0px, rgb(0 0 0 / 0.043) 8px, rgb(0 0 0 / 0.156) 16px, rgb(0 0 0 / 0.316) 24px, rgb(0 0 0 / 0.5) 32px, rgb(0 0 0 / 0.684) 40px, rgb(0 0 0 / 0.844) 48px, rgb(0 0 0 / 0.957) 56px, #000 64px); -webkit-mask-image: linear-gradient(to top, transparent 0px, rgb(0 0 0 / 0.043) 8px, rgb(0 0 0 / 0.156) 16px, rgb(0 0 0 / 0.316) 24px, rgb(0 0 0 / 0.5) 32px, rgb(0 0 0 / 0.684) 40px, rgb(0 0 0 / 0.844) 48px, rgb(0 0 0 / 0.957) 56px, #000 64px); }
+.nx-bankpage__frost::after { content: ""; background: linear-gradient(to top, rgb(255 255 255 / 0) 0px, rgb(255 255 255 / 0.017) 12px, rgb(255 255 255 / 0.064) 24px, rgb(255 255 255 / 0.134) 36px, rgb(255 255 255 / 0.218) 48px, rgb(255 255 255 / 0.31) 60px, rgb(255 255 255 / 0.402) 72px, rgb(255 255 255 / 0.486) 84px, rgb(255 255 255 / 0.556) 96px, rgb(255 255 255 / 0.603) 108px, rgb(255 255 255 / 0.62) 120px); }
 .nx-bankpage__frame { flex: 1; min-height: 0; background: #fff; }
 .nx-bankpage__frame iframe { display: block; width: 100%; height: 100%; border: 0; }
 /* Space the bank page leaves for the floating button (04 §4.0): L 48 + its distance off the screen bottom + 16 above it. */
