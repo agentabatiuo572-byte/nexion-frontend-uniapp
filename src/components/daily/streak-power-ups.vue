@@ -671,7 +671,7 @@ const shelfStyle = computed<CSSProperties>(() => {
   };
   if (isScroll) {
     // The next tier peeks in from the edge; a side column never gets narrower than a six-character name.
-    style.width = `max(calc(${((totalWeight / 3.57) * 100).toFixed(2)}% + 30px), ${(totalWeight * 91 + 30).toFixed(1)}px)`;
+    style.width = `max(calc(${((totalWeight / 3.64) * 100).toFixed(2)}% + 30px), ${(totalWeight * 91 + 30).toFixed(1)}px)`;
   }
   return style;
 });
@@ -925,8 +925,6 @@ function statusAriaLabel(p: PowerUp, statusText: string): string {
   overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent);
-  mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent);
 }
 .spu-shelfbox--scroll::-webkit-scrollbar {
   display: none;
