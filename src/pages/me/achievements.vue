@@ -10,14 +10,14 @@
     <view class="growth-achievements" style="padding-bottom: 24px">
       <SubPageHeader v-if="!embedded" back="/pages/me/me" />
 
-      <view v-if="total !== 0 && !(remoteApiEnabled && remoteError && !remoteSnapshot)" class="achievement-summary mx-4">
+      <view v-if="total !== 0 && !(remoteApiEnabled && faucet.remoteReadFailed && !remoteSnapshot)" class="achievement-summary mx-4">
         <GrowthProgress ring :size="82" :stroke="9" :value="percent" :label="percentLabel"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="1.8"><circle cx="12" cy="9" r="6" /><path d="m8 14-2 7 6-3 6 3-2-7" /></svg></GrowthProgress>
         <view><text class="block" :style="heroLabelStyle">{{ w.progress }}</text><view class="achievement-summary__count">{{ unlocked ?? '—' }} <text>/ {{ total === null ? '—' : total }}</text></view><text class="block" :style="heroLabelStyle">{{ percent === null ? '—' : fmt(t.growthUi.achievementCompleted, {n:percent}) }}</text></view>
       </view>
 
       <!-- Real-backend milestones. Remote mode never derives rewards from mock stores. -->
       <view v-if="remoteApiEnabled" style="margin-top: var(--v5-space-8); display: flex; flex-direction: column; gap: var(--v5-space-8)">
-        <view v-if="!remoteSnapshot && !remoteError" class="nx-glass-card mx-4" :style="listStyle">
+        <view v-if="!remoteSnapshot && !faucet.remoteReadFailed" class="nx-glass-card mx-4" :style="listStyle">
           <text class="block" style="padding: 18px; font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-3)">{{ w.remoteLoading }}</text>
         </view>
         <EmptyState v-else-if="!remoteSnapshot" kind="recoverable-error" page title-id="achievements-result" :title="remoteErrorTitle" :cta-label="t.ui.reload" :cta-busy="remoteLoading" :cta-disabled="readCoolingDown && !remoteLoading" :cta-note="readCoolingDown && !remoteLoading && !faucet.remoteReadDenial ? t.ui.refreshFailed : undefined" @cta="reload" />
@@ -35,7 +35,7 @@
                   <view class="achievement-node" :class="{'achievement-node--current': mi === currentDailyIndex, 'achievement-node--done': milestone.status !== 'LOCKED'}" :style="{left: dailyNodePosition(mi)}">
                     <view class="achievement-node__dot" />
                   </view>
-                  <view v-if="mi === currentDailyIndex" class="achievement-node__label" :style="{left: `clamp(0px, calc(${dailyNodePosition(mi)} - 50px), calc(100% - 100px))`}"><text>{{ fmt(t.growthUi.milestoneDay, {n:milestone.milestoneDay}) }}</text><text class="achievement-node__reward">{{ dailyMilestoneRewardText(milestone, dailyRewardLabels(t.daily.milestones)) }}</text><text v-if="faucet.unresolved.has(grp.rows[mi].key)" class="block" :style="aDescStyle(true)" role="status">{{ t.topupFlow.confirming }}</text><NxButton v-else-if="milestone.status === 'CLAIMABLE'" variant="brand" size="small" :busy="faucet.sending.has(grp.rows[mi].key)" :disabled="remoteError" :label="w.claim" @click="claimRemote(grp.rows[mi])" /></view>
+                  <view v-if="mi === currentDailyIndex" class="achievement-node__label" :style="{left: `clamp(0px, calc(${dailyNodePosition(mi)} - 50px), calc(100% - 100px))`}"><text>{{ fmt(t.growthUi.milestoneDay, {n:milestone.milestoneDay}) }}</text><text class="achievement-node__reward">{{ dailyMilestoneRewardText(milestone, dailyRewardLabels(t.daily.milestones)) }}</text><text v-if="faucet.unresolved.has(grp.rows[mi].key)" class="block" :style="aDescStyle(true)" role="status">{{ t.topupFlow.confirming }}</text><NxButton v-else-if="milestone.status === 'CLAIMABLE'" variant="brand" size="small" :busy="faucet.sending.has(grp.rows[mi].key)" :disabled="faucet.remoteReadFailed" :label="w.claim" @click="claimRemote(grp.rows[mi])" /></view>
                 </template>
               </view>
             </view>
@@ -60,7 +60,7 @@
                 <view class="text-right shrink-0 achievement-row__end">
                   <text v-if="row.status !== 'CLAIMABLE'" class="block" :style="rewardStyle(row.status !== 'LOCKED')">{{ row.reward }}<text v-if="row.unit" class="nx-sr-only"> {{ row.unit }}</text></text>
                   <text v-if="faucet.unresolved.has(row.key)" class="block" :style="aDescStyle(true)" role="status">{{ t.topupFlow.confirming }}</text>
-                  <NxButton v-else-if="row.status === 'CLAIMABLE'" variant="brand" size="small" :busy="faucet.sending.has(row.key)" :busy-label="w.claiming" :disabled="remoteError" :label="`${w.claim} ${row.reward}${row.unit ? `\u00A0${row.unit}` : ''}`" @click="claimRemote(row)" />
+                  <NxButton v-else-if="row.status === 'CLAIMABLE'" variant="brand" size="small" :busy="faucet.sending.has(row.key)" :busy-label="w.claiming" :disabled="faucet.remoteReadFailed" :label="`${w.claim} ${row.reward}${row.unit ? `\u00A0${row.unit}` : ''}`" @click="claimRemote(row)" />
                   <text v-else-if="row.status !== 'LOCKED'" class="block" style="margin-top: 2px; font-size: 12px; color: var(--v5-ink-3)">
                     {{ w.claimed }}
                   </text>
@@ -163,12 +163,9 @@ const app = useApp();
 const ach = useAchievements();
 // The list, its read state and the claims are the ones the check-in page uses: one read order, one lock and one result for the same reward.
 const faucet = useNexFaucet();
-// Stays set through the next read, until one succeeds.
-const remoteError = ref(false);
-watch(() => faucet.remoteReadState, (state) => { if (state !== "loading") remoteError.value = state === "error"; }, { immediate: true, flush: "sync" });
 // A claim the store knows is done counts at once, before the list is read again. Only a temporary failure keeps the list.
 const remoteSnapshot = computed<DailySnapshot | null>(() => {
-  const snapshot = remoteError.value && !faucet.remoteReadRetryable ? null : faucet.remoteSnapshot;
+  const snapshot = faucet.remoteReadFailed && !faucet.remoteReadRetryable ? null : faucet.remoteSnapshot;
   return snapshot && {
     ...snapshot,
     dailyMilestones: snapshot.dailyMilestones.map((item) => faucet.claimedMilestones.includes(item.milestoneDay) ? { ...item, status: "CLAIMED" } : item),
@@ -375,7 +372,7 @@ const percent = computed<number | null>(() => total.value === null || unlocked.v
 const percentLabel = computed(() => percent.value === null ? "—" : `${percent.value}%`);
 
 function claimRemote(row: RemoteMilestoneRow) {
-  if (!pageVisible || disposed || remoteError.value || row.status !== "CLAIMABLE") return;
+  if (!pageVisible || disposed || faucet.remoteReadFailed || row.status !== "CLAIMABLE") return;
   if (row.day !== undefined) void faucet.claimMilestoneRemote(row.day);
   else void faucet.claimEarningRemote(String(row.id));
 }

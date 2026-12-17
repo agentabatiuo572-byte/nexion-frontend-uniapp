@@ -296,14 +296,14 @@
 import { genesisShowcaseRouteUnavailable, isStakingVisibilityRoute, navTo } from "@/lib/route";
 import NxTag from "@/components/ui/nx-tag.vue";
 import { computed, nextTick, onUnmounted, ref, watch, type CSSProperties } from "vue";
-import { onHide, onShow } from "@dcloudio/uni-app";
+import { onHide } from "@dcloudio/uni-app";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
-import { useNexFaucet, type DailyCommand } from "@/store/nex-faucet";
+import { useNexFaucet } from "@/store/nex-faucet";
 import { useConfig } from "@/store/config";
 import { useDailyPowerUp, type StreakPowerUpId } from "@/store/daily-powerup";
-import { toast, toastResults } from "@/store/ui";
+import { toast } from "@/store/ui";
 import { remoteApiEnabled } from "@/api/runtime";
 import { canonicalPowerUpTarget } from "@/lib/remote-powerup-target";
 import { useQuestTargetAvailability } from "@/composables/use-quest-target-availability";
@@ -348,15 +348,12 @@ const ignitingId = ref<StreakPowerUpId | null>(null);
 // Length of the badge-lighting animation; the toast and the jump wait for it.
 const IGNITE_MS = 1600;
 let pageVisit = 0;
-let shown = true;
 function leavePage() {
-  shown = false;
   pageVisit += 1;
   // A badge that is lighting up is already confirmed, so its lock goes with the animation.
   if (ignitingId.value !== null) powerUp.claimingId = null;
   ignitingId.value = null;
 }
-onShow(() => { shown = true; tellSettled(); });
 onHide(leavePage);
 onUnmounted(leavePage);
 watch(() => faucet.remotePowerUps, (rows) => {
@@ -471,30 +468,31 @@ async function handleClaim(p: PowerUp) {
     if (remoteApiEnabled) {
       const result = await powerUp.claimRemote(p.id, p.remoteId);
       if (!isCurrentAccountScope(accountScope)) return;
+      let done = result.outcome === "activated";
       if (result.outcome === "activated") {
         // Apply the authoritative activation receipt immediately so a transient
         // points/state failure never reverts the UI back to "Activate".
         faucet.applyActivatedPowerUp(result.powerUpId, result.powerUpCode);
         // The receipt is the result: the toast and the jump do not wait for this read.
         void faucet.refreshRemote();
-      } else {
+      } else if (result.outcome === "unknown") {
         // Unknown receipt: keep the original idempotency key and pending-verification
         // state, then read back; if that fails too, the page's read recovery settles it.
-        const outcome = result.outcome === "unknown"
-          ? await faucet.readBackCommand({ kind: "powerUp", id: result.powerUpId }, result.cause) : "refused";
-        if (visit !== pageVisit || !isCurrentAccountScope(accountScope)) return;
-        if (outcome !== "done") {
-          // Unknown: the badge stays 激活中 until a read shows the result.
-          if (outcome === "refused") toast.error(w.value.activateFailed);
-          return;
-        }
+        const outcome = await faucet.readBackCommand({ kind: "powerUp", id: result.powerUpId }, result.cause);
+        // Unknown: the badge stays 激活中 until a read shows the result.
+        if (outcome === "unknown" || !isCurrentAccountScope(accountScope)) return;
+        done = outcome === "done";
+      }
+      // Refused, or the page was left meanwhile: the page tells it with its other results, now or when it is back.
+      if (!done || visit !== pageVisit) {
+        faucet.settlePowerUp(p.remoteId!, done);
+        return;
       }
     } else if (!powerUp.claim(p.id).ok) {
       // 这一档增益在别处已经激活过,store 已把最新领取态刷回来 —— 说清楚,别让用户点了没反应。
       toast.warn(t.value.errors.staleTitle, t.value.errors.staleMsg);
       return;
     }
-    if (visit !== pageVisit) return;
     ignitingId.value = p.id;
     await new Promise<void>((resolve) => { setTimeout(resolve, IGNITE_MS); });
     // Leaving the page or switching accounts cancels the toast and the jump.
@@ -509,14 +507,6 @@ async function handleClaim(p: PowerUp) {
     if (ignitingId.value === p.id) ignitingId.value = null;
   }
 }
-// A later read showed the result (perhaps while this page was away): tell it once, without the animation or the jump.
-function tellSettled() {
-  if (!shown) return;
-  const perkOf = (command: DailyCommand) => command.kind === "powerUp" ? powerUps.value.find((p) => p.remoteId === command.id) : undefined;
-  toastResults(faucet.takeSettled((command) => !!perkOf(command)).map(({ command, done }) => ({ done,
-    title: done ? fmt(w.value.toastTitle, { name: perkOf(command)!.labelText }) : w.value.activateFailed })));
-}
-watch(() => [faucet.settledCommands, powerUps.value], tellSettled, { immediate: true });
 
 // Icon and artwork kind follow the server code: team / streak badge / check-in boost / Genesis; anything else is generic.
 function perkKind(p: PowerUp): StreakBadgeKind {

@@ -1,6 +1,6 @@
 import { runPassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { defineStore } from "pinia";
-import { computed, ref, shallowRef } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { pointsApi, remoteApiEnabled } from "@/api/runtime";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
@@ -138,6 +138,9 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
   const remoteNextResetAt = ref(0);
   const remoteAccountEpoch = createRemoteAccountEpoch();
   const remoteReadState = ref<"idle" | "loading" | "ready" | "error">(remoteApiEnabled ? "idle" : "ready");
+  // Stays set through the next read, until one succeeds.
+  const remoteReadFailed = ref(false);
+  watch(remoteReadState, (state) => { if (state !== "loading") remoteReadFailed.value = state === "error"; }, { flush: "sync" });
   const remoteHasSnapshot = ref(false);
   const remoteReadRetryable = ref(false);
   const remoteReadDenial = shallowRef<unknown>();
@@ -148,7 +151,8 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
   const unresolvedCommands = shallowRef<{ command: DailyCommand; settlesFrom: number }[]>([]);
   const unresolved = computed<ReadonlySet<string>>(() => new Set(unresolvedCommands.value.map(({ command }) => commandKey(command))));
   const underWay = computed<ReadonlySet<string>>(() => new Set([...sending.value, ...unresolved.value]));
-  // Every result waits here until a page in front tells it; a result is never told by the code that sent the command.
+  // Every result waits here until a page in front tells it. Only a badge activation the user watches to its end is told on
+  // the spot, by the badge lighting up.
   const settledCommands = shallowRef<SettledCommand[]>([]);
   let remoteRefreshGeneration = 0;
 
@@ -341,6 +345,10 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
 
   function settle(request: RemoteAccountRequest, result: SettledCommand) {
     if (remoteAccountEpoch.isCurrent(request)) settledCommands.value = [...settledCommands.value, result];
+  }
+  /** The badge shelf sends its own command: a refusal, or a result that came after the page was left, is told from here. */
+  function settlePowerUp(id: number, done: boolean) {
+    settle(remoteAccountEpoch.snapshot(), { command: { kind: "powerUp", id }, done });
   }
   async function settleFailed(request: RemoteAccountRequest, command: DailyCommand, cause: unknown) {
     const outcome = await readBackCommand(command, cause, request);
@@ -588,10 +596,10 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
 
   return {
     history, lastSignedInAt, signInStreak, longestStreak, streakSavers, claimedMilestones, claimedEarnings,
-    remoteSnapshot, remoteCheckedInToday, remoteNextResetAt, remoteReadState, remoteHasSnapshot, remoteReadRetryable, remoteReadDenial, retryNotBefore,
+    remoteSnapshot, remoteCheckedInToday, remoteNextResetAt, remoteReadState, remoteReadFailed, remoteHasSnapshot, remoteReadRetryable, remoteReadDenial, retryNotBefore,
     topStreakers, remoteMilestones, remotePowerUps, remoteRules,
     signIn, useSaver, claimMilestone, bindAccount, refreshRemote, ensureRemote, recoverDeniedRead,
-    checkInRemote, claimMilestoneRemote, claimEarningRemote, useSaverRemote, applyActivatedPowerUp, readBackCommand,
+    checkInRemote, claimMilestoneRemote, claimEarningRemote, useSaverRemote, applyActivatedPowerUp, readBackCommand, settlePowerUp,
     sending, unresolved, underWay, settledCommands, takeSettled,
   };
 });

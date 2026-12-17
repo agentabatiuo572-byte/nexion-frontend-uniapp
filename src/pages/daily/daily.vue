@@ -52,7 +52,7 @@
           </view>
         </view>
         <template v-if="!dailyFactsVisible">
-          <text v-if="!remoteRefreshError && faucet.remoteReadState !== 'error'" class="dly-next dly-next--mut">{{ t.daily.loading }}</text>
+          <text v-if="faucet.remoteReadState !== 'error'" class="dly-next dly-next--mut">{{ t.daily.loading }}</text>
         </template>
         <template v-else>
           <text class="dly-next">{{ heroLine.before }}<text v-if="heroLine.reward" class="dly-next__r">{{ heroLine.reward }}</text>{{ heroLine.after }}</text>
@@ -109,7 +109,7 @@
                 <view class="dly-tk__pf" />
                 <view class="dly-tk__sb">
                   <text v-if="faucet.unresolved.has(`milestone:${m.day}`)" class="dly-tk__st" role="status">{{ t.topupFlow.confirming }}</text>
-                  <NxButton v-else-if="isMilestoneUnlocked(m) && !isMilestoneClaimed(m)" variant="brand" size="small" :label="t.daily.milestones.claim" :busy="faucet.sending.has(`milestone:${m.day}`)" @click="handleClaimMilestone(m)" />
+                  <NxButton v-else-if="isMilestoneUnlocked(m) && !isMilestoneClaimed(m)" variant="brand" size="small" :label="t.daily.milestones.claim" :busy="faucet.sending.has(`milestone:${m.day}`)" :disabled="faucet.remoteReadFailed" @click="handleClaimMilestone(m)" />
                   <view v-else class="dly-tk__st" role="button" tabindex="0" aria-disabled="true" @click="handleClaimMilestone(m)" @keydown.enter.prevent="handleClaimMilestone(m)" @keydown.space.prevent="handleClaimMilestone(m)">
                     <text v-if="isMilestoneClaimed(m)">{{ t.daily.milestones.claimed }}</text>
                     <text v-else-if="m.day === nextLockedDay" class="dly-tk__nxt">{{ daysLeftText(m.day) }}</text>
@@ -284,6 +284,7 @@ import { useLuckySpin } from "@/store/lucky-spin";
 import { toast, toastResults } from "@/store/ui";
 import { dailyBadgeName, dailyBaseReward, dailyLuckyOdds, dailyMilestoneRewardKind, dailyMilestoneRewardText, type DailyMilestoneRewardKind, dailyRewardLabels, dailyStreakRing, dailyUpcomingMilestone } from "./daily-reward-view";
 import { dailyCheckInSuccessCopy } from "./daily-success-copy";
+import { powerUpNameText } from "@/lib/power-up-copy";
 import { uiLocale } from "@/i18n";
 
 const ONE_DAY_MS = 86400 * 1000;
@@ -376,24 +377,18 @@ const milestones = computed<Milestone[]>(() => remoteApiEnabled
     }))
   : MILESTONES);
 
-const remoteRefreshError = ref(false);
 const remoteRefreshing = ref(false);
 const checkInSubmitting = computed(() => faucet.sending.has("checkIn"));
 const saverSubmitting = computed(() => faucet.sending.has("saver"));
 const remoteInitialLoading = ref(remoteApiEnabled);
-// 🔴 签到写闸(BUG 154)。`faucet.remoteReadState === 'ready'` 只说明**曾经**读到过账号状态:
-// 刷新失败时它按设计保持 ready(nex-faucet-remote-resilience.test.ts「keeps the last
-// confirmed daily state when a state refresh fails」——已确认的快照不许被一次失败清空)。
-// 而签到的前置事实是「今天还没签」,它**只有一次成功的读取能证明**;读取失败时
-// remoteCheckedInToday 停在 false,于是"未知"被当成"未签"——正是这个 bug。
-// 所以写闸必须同时确认**承载这份快照的这次读取真的跑成了**:
-//   · remoteRefreshError —— 本轮 refreshDaily 的读取失败(页面已挂错误条 + 重试);
-//   · remoteSessionReady  —— 冷会话/未恢复:refreshDaily 会提前 return,连错误条都不会置,
-//     这正是「重新同步后仍无法确认状态」那条路径,必须一起 fail-closed。
+// 🔴 签到写闸(BUG 154)。签到的前置事实是「今天还没签」,它**只有一次成功的读取能证明**;读取失败时
+// remoteCheckedInToday 停在 false,不能把"未知"当成"未签"。所以写闸同时确认:
+//   · faucet.remoteReadState === 'ready' —— 最近一次读取成功(失败时是 error,不管哪个页面发起的);
+//   · remoteSessionReady  —— 冷会话/未恢复:refreshDaily 会提前 return,必须一起 fail-closed。
 // 冷会话围栏复用 lib/binary-session-ready,不另造第二套。
 //   · faucet.unresolved   —— 签到已发出、结果还没回来,读到「还没签」不代表没签上;补签的结果没回来时也不能签,先签会把连胜重置。
 const checkInStateConfirmed = computed(() => !remoteApiEnabled
-  || (remoteSessionReady.value && faucet.remoteReadState === 'ready' && !remoteRefreshError.value
+  || (remoteSessionReady.value && faucet.remoteReadState === 'ready'
     && !faucet.unresolved.has("checkIn") && !faucet.unresolved.has("saver")));
 const checkInUnavailableText = computed(() => faucet.remoteReadDenial
   ? geoPolicyUserMessage(faucet.remoteReadDenial, t.value.geoPolicy) || t.value.rewards.readDenied
@@ -420,12 +415,8 @@ async function refreshDaily(allowDenied = false) {
   if (faucet.remoteReadDenial && !allowDenied) return;
   const request = ++dailyRefreshRequest;
   remoteRefreshing.value = true;
-  remoteRefreshError.value = false;
   try {
-    const ok = await (allowDenied ? faucet.recoverDeniedRead() : faucet.ensureRemote());
-    if (request === dailyRefreshRequest && !ok) remoteRefreshError.value = true;
-  } catch {
-    if (request === dailyRefreshRequest) remoteRefreshError.value = true;
+    await (allowDenied ? faucet.recoverDeniedRead() : faucet.ensureRemote());
   } finally {
     if (request === dailyRefreshRequest) {
       remoteRefreshing.value = false;
@@ -444,7 +435,6 @@ function readDailyPage(allowDenied = false) {
     if (!faucet.remoteReadDenial || allowDenied) {
       dailyRefreshRequest += 1;
       remoteRefreshing.value = false;
-      remoteRefreshError.value = false;
       remoteInitialLoading.value = true;
     }
     readCoalescer = createScopedReadCoalescer();
@@ -666,11 +656,16 @@ function handleCheckIn() {
 }
 
 /** Each result once, from the receipt or from the read that showed it, also when it came while another page was open.
- *  The badge shelf tells its own. */
+ *  The badge shelf's results are told here too: a second toast would replace the first. */
 function tellSettled() {
-  const settled = pageActive ? faucet.takeSettled(({ kind }) => kind === "checkIn" || kind === "saver" || kind === "milestone") : [];
+  const perk = (id: number) => faucet.remotePowerUps.find(({ powerUpId }) => powerUpId === id);
+  const settled = pageActive ? faucet.takeSettled((command) => command.kind === "powerUp" ? !!perk(command.id) : command.kind !== "earning") : [];
   toastResults(settled.flatMap(({ command, done, reason, checkIn, reward }) => {
     const refusal = coverageRefusalText(reason, t.value.binary.blockReasons);
+    if (command.kind === "powerUp") {
+      const copy = t.value.daily.powerUps, { powerUpCode, effectType, name } = perk(command.id)!;
+      return { done, title: done ? fmt(copy.toastTitle, { name: powerUpNameText(powerUpCode, effectType, name, copy as unknown as Record<string, string>) }) : copy.activateFailed };
+    }
     if (command.kind === "saver") return { done, title: done ? t.value.daily.saver.restored : t.value.daily.saver.useFailed };
     if (command.kind === "milestone") {
       const claimedDay = fmt(t.value.daily.milestones.claimedDay, { n: command.day });
@@ -684,15 +679,15 @@ function tellSettled() {
     playCheckInSuccess(checkIn.streakBefore, checkIn.gained, checkIn.multiplier, dailyCheckInSuccessCopy(checkIn, t.value.daily).body);
     return [];
   }));
-  const paid = settled.filter(({ command, done }) => done && command.kind !== "saver");
+  const paid = settled.filter(({ command, done }) => done && (command.kind === "checkIn" || command.kind === "milestone"));
   if (paid.length) void refreshLedger(true);
   if (paid.some(({ command }) => command.kind === "checkIn")) void refreshBalance(false);
 }
-watch(() => faucet.settledCommands, tellSettled);
+watch(() => [faucet.settledCommands, faucet.remotePowerUps], tellSettled);
 onShow(tellSettled);
 
 function handleClaimMilestone(m: Milestone) {
-  if (!dailyFactsReady.value) return;
+  if (faucet.remoteReadFailed) return;
   if (isMilestoneClaimed(m)) {
     toast.info(t.value.daily.milestones.claimedToast, "");
     return;
