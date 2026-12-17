@@ -238,10 +238,10 @@ async function handleClaim(p: PowerUp) {
           const target = canonicalPowerUpTarget(p.href);
           if (target) navTo(target);
         } else {
-          toast.error(t.value.authOtp.errorServiceUnavailable);
+          toast.error(w.value.activateFailed);
         }
       } else {
-        toast.error(t.value.authOtp.errorServiceUnavailable);
+        toast.error(w.value.activateFailed);
       }
     } finally { claimBusy.value = false; }
     return;

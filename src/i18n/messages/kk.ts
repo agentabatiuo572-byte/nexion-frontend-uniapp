@@ -5562,6 +5562,7 @@ export const kk: Messages = {
       footerAll: "Барлық {n} артықшылық белсенді · сақтау үшін белгі қоюды жалғастырыңыз",
       toastTitle: "«{name}» белсендірілді",
       toastBody: "Пайдалану үшін тиісті бетке өтіңіз",
+      activateFailed: "Қазір белсендірілмеді. Кейінірек қайталаңыз.",
       teamGrowthBadge: "Команда өсуі белгішесі",
       checkInStreakBadge: "Белгі сериясы белгішесі",
       checkInBoost: "Белгі бонусы",
