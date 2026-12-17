@@ -181,7 +181,6 @@
             <view><text>{{ t.daily.lifetime }} · {{ t.daily.earned }}</text><text class="dly-w2__b">{{ lifetimeEarned }}</text></view>
             <view><text>{{ t.daily.spent }} · {{ t.daily.onPayouts }}</text><text class="dly-w2__b">{{ lifetimeSpent }}</text></view>
           </view>
-          <text v-if="remoteApiEnabled" class="dly-wn">{{ t.daily.ledgerScope }}</text>
           <view v-if="remoteApiEnabled && app.remoteFleetStatus === 'error'" class="dly-wn" role="status">
             <text class="block">{{ app.remoteFleetHasSnapshot ? t.wallet.fundsStaleBody : t.wallet.fundsUnavailableBody }}</text>
 

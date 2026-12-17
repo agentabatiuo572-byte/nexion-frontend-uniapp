@@ -5479,7 +5479,6 @@ export const id: Messages = {
     checkInBase: "Check-in · hadiah dasar {n}\u00A0UVT",
     daysToReward: "Check-in {n} {unit} lagi untuk klaim {reward}",
     noNextMilestone: "Belum ada hadiah check-in beruntun berikutnya.",
-    ledgerScope: "Total mencakup semua hadiah UVT yang masuk. Potongan biaya sudah dikurangi pengembalian.",
     pageTitle: "Check-in harian",
     loading: "Memuat status check-in terbaru Anda…",
     activeStreak: "Hari beruntun",

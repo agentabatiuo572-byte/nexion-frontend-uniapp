@@ -5498,7 +5498,6 @@ export const ru: RuMessages = {
     checkInBase: "Отметка · базовая награда {n}\u00A0UVT",
     daysToReward: "До {reward}: ещё {n} {unit}",
     noNextMilestone: "Следующего рубежа серии пока нет.",
-    ledgerScope: "Итоги включают все зачисленные награды UVT. Оплата комиссий указана за вычетом возвратов.",
     pageTitle: "Ежедневная отметка",
     loading: "Загружаем статус отметки…",
     activeStreak: "Текущая серия",
