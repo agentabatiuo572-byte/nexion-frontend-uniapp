@@ -88,13 +88,16 @@ export const useDailyPowerUp = defineStore("dailyPowerUp", () => {
     let pendingChanged = false;
     const nextPending = { ...pendingVerification.value };
     for (const powerUp of rows) {
+      const code = powerUp.powerUpCode.toLowerCase() as StreakPowerUpId;
       if (powerUp.status === "ACTIVATED") {
-        const code = powerUp.powerUpCode.toLowerCase() as StreakPowerUpId;
         nextClaimed.add(code);
         if (nextPending[code]) {
           delete nextPending[code];
           pendingChanged = true;
         }
+      } else if (powerUp.status === "LOCKED") {
+        // The server took it back (the check-in boost ends when the streak restarts).
+        nextClaimed.delete(code);
       }
     }
     claimed.value = [...nextClaimed];

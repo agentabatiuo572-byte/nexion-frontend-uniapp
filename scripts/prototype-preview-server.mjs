@@ -462,7 +462,7 @@ const server=http.createServer(async(req,res)=>{
           state.milestoneClaims=[];
           initializeDemoWalletHistory(state,state.previewFactsAt??startedAt);
           const badgeScene=state.streakState==='normal'?demoBadgeScenes[state.powerUpState]:undefined;
-          if(badgeScene)state.powerUps=[...badgeScene[1]];
+          if(badgeScene)state.powerUps=state.walletOpeningStreak.days?[...badgeScene[1]]:[];
         }
         if(update.reset||scenarioChange)seedDemoDayOneClaim(state,previewSelectedAccountId(state),now);
         if(state.withdrawLimitState==='used'&&(update.reset||scenarioChange||update.withdrawLimitState==='used'))

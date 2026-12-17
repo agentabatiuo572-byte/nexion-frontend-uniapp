@@ -105,7 +105,7 @@
           </view>
 
           <view class="spu-sx">
-            <text class="spu-nm">{{ soloItem.p.labelText }}</text>
+            <text class="spu-nm">{{ soloItem.nameText }}</text>
             <text class="spu-th">{{ thresholdText(soloItem.p.threshold) }}</text>
             <view class="spu-st">
               <NxTag v-if="soloItem.st === 'activated'" tone="success" wrap :icon="showActivatedCheck ? 'check' : undefined" :label="w.activated" :aria-label="statusAriaLabel(soloItem.p, w.activated)" />
@@ -144,7 +144,7 @@
 
         <view class="spu-solo-edge" aria-hidden="true">
           <view class="spu-edge spu-edge--solo">
-            <view class="spu-lit" :style="{ width: railState.litWidth }" />
+            <view v-viz-inview class="spu-lit nx-viz-grow" :style="{ width: railState.litWidth }" />
             <view class="spu-nd" :class="{ 'spu-nd--hit': streak >= soloItem.p.threshold, 'spu-nd--igniting': ignitingId === soloItem.p.id }" :style="{ left: railState.nodes[0] }" />
             <view class="spu-me" :class="{ 'spu-me--zero': streak === 0 }" :style="{ left: railState.markerLeft }">
               <svg class="spu-me__ic" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path :d="FLAME_PATH" /></svg>
@@ -223,7 +223,7 @@
             </view>
 
             <text class="spu-th">{{ thresholdText(item.p.threshold) }}</text>
-            <text class="spu-nm">{{ item.p.labelText }}</text>
+            <text class="spu-nm">{{ item.nameText }}</text>
             <view class="spu-st">
               <NxTag v-if="item.st === 'activated'" tone="success" wrap :icon="showActivatedCheck ? 'check' : undefined" :label="w.activated" :aria-label="statusAriaLabel(item.p, w.activated)" />
               <NxTag v-else-if="item.st === 'suspended'" tone="warning" wrap :label="w.suspended" :aria-label="statusAriaLabel(item.p, w.suspended)" />
@@ -259,7 +259,7 @@
           </view>
 
           <view class="spu-edge" aria-hidden="true">
-            <view class="spu-lit" :style="{ width: railState.litWidth }" />
+            <view v-viz-inview class="spu-lit nx-viz-grow" :style="{ width: railState.litWidth }" />
             <view
               v-for="(item, j) in tierItems"
               :key="`nd-${item.p.id}`"
@@ -346,6 +346,8 @@ const IGNITE_MS = 1600;
 let pageVisit = 0;
 function leavePage() {
   pageVisit += 1;
+  // A badge that is lighting up is already confirmed, so its lock goes with the animation.
+  if (ignitingId.value !== null) claimingId.value = null;
   ignitingId.value = null;
 }
 onHide(leavePage);
@@ -492,8 +494,9 @@ async function handleClaim(p: PowerUp) {
     const target = remoteApiEnabled ? canonicalPowerUpTarget(p.href) : p.href;
     if (target) navTo(target);
   } finally {
-    claimingId.value = null;
-    ignitingId.value = null;
+    // Only this activation's own marks: after leaving and coming back another one may be running.
+    if (claimingId.value === p.id) claimingId.value = null;
+    if (ignitingId.value === p.id) ignitingId.value = null;
   }
 }
 
@@ -614,10 +617,12 @@ const layout = computed(() => {
   const focusId = firstLive ? firstLive.p.id : firstLocked ? firstLocked.p.id : null;
   const crownIndex = (entries.length - 1) >> 1;
   const crownId = allOn && entries.length > 0 ? entries[crownIndex].p.id : null;
-  const weights = entries.map((e) => (allOn ? 1 : duo ? (isLiveState(e.st) ? 1.3 : 0.9) : e.p.id === focusId ? 1.4 : 1));
+  const isScroll = entries.length > 3;
+  // A scrolling shelf gives the focus column a little less, so the next tier still peeks in at 360.
+  const focusWeight = isScroll ? 1.3 : 1.4;
+  const weights = entries.map((e) => (allOn ? 1 : duo ? (isLiveState(e.st) ? 1.3 : 0.9) : e.p.id === focusId ? focusWeight : 1));
   const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
   const hScale = allOn ? 0.8 : firstLive ? 1 : firstLocked ? 0.9 : 0.72;
-  const isScroll = entries.length > 3;
   const centerFractions: number[] = [];
   let acc = 0;
   for (let i = 0; i < weights.length; i++) {
@@ -666,7 +671,7 @@ const shelfStyle = computed<CSSProperties>(() => {
   };
   if (isScroll) {
     // The next tier peeks in from the edge; a side column never gets narrower than a six-character name.
-    style.width = `max(calc(${((totalWeight / 3.68) * 100).toFixed(2)}% + 24px), ${(totalWeight * 91 + 24).toFixed(1)}px)`;
+    style.width = `max(calc(${((totalWeight / 3.57) * 100).toFixed(2)}% + 30px), ${(totalWeight * 91 + 30).toFixed(1)}px)`;
   }
   return style;
 });
@@ -706,6 +711,8 @@ const tierItems = computed(() => {
     const isPeerIgniting = ignitingId.value !== null && ignitingId.value !== p.id && entries.length > 1;
     return {
       p,
+      // A non-breaking hyphen keeps "check-in" on one line in a narrow column.
+      nameText: p.labelText.replace(/-/g, "\u2011"),
       st,
       kind,
       live,
@@ -764,7 +771,7 @@ const railState = computed(() => {
   }
   const pos = (f: number) =>
     isScroll
-      ? `calc((100% - 24px) * ${f.toFixed(5)})`
+      ? `calc(6px + (100% - 30px) * ${f.toFixed(5)})`
       : `${(f * 100).toFixed(3)}%`;
   const nodes = centerFractions.map((f) => pos(f));
   const nextIdx = entries.findIndex((e) => e.p.threshold > s);
@@ -909,8 +916,8 @@ function statusAriaLabel(p: PowerUp, statusText: string): string {
 .spu-shelfbox {
   position: relative;
   z-index: 1;
-  margin-block-start: -64px;
-  padding-block-start: 64px;
+  margin-block: -64px -2px;
+  padding-block: 64px 2px;
   overflow: hidden;
 }
 .spu-shelfbox--scroll {
@@ -933,6 +940,7 @@ function statusAriaLabel(p: PowerUp, statusText: string): string {
   align-items: stretch;
 }
 .spu-shelf--scroll {
+  padding-inline-start: 6px;
   padding-inline-end: var(--v5-space-6);
   box-sizing: border-box;
 }
@@ -1253,7 +1261,7 @@ function statusAriaLabel(p: PowerUp, statusText: string): string {
   align-items: center;
   justify-content: center;
   max-width: 100%;
-  min-height: 44px;
+  min-height: 48px;
   margin-block-start: auto;
   padding-block-start: var(--v5-space-1);
   padding-inline: 2px;
@@ -1359,7 +1367,7 @@ function statusAriaLabel(p: PowerUp, statusText: string): string {
 
 /* Solo layout (1 tier) */
 .spu-solo {
-  --spu-sz: var(--spu-solo-foc);
+  --spu-foc: var(--spu-solo-foc);
   display: grid;
   grid-template-columns: 54% 1fr;
   align-items: center;
@@ -1388,6 +1396,7 @@ function statusAriaLabel(p: PowerUp, statusText: string): string {
 }
 .spu-solo .spu-st {
   justify-content: flex-start;
+  min-height: 44px;
   margin-block-start: var(--v5-space-2);
   padding-inline: 0;
   padding-block-start: 0;
