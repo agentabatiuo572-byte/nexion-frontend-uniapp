@@ -18,9 +18,9 @@
         <view class="spu-r">
           <NxIconTile :tone="isOpenSlot(p) ? 'muted' : PERK_TONE[perkKind(p)]" size="m">
             <svg v-if="perkKind(p) === 'team'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
-            <svg v-else-if="perkKind(p) === 'badge'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="6" /><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11" /></svg>
+            <svg v-else-if="perkKind(p) === 'streak'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="6" /><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11" /></svg>
             <svg v-else-if="perkKind(p) === 'boost'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" /></svg>
-            <svg v-else-if="perkKind(p) === 'gem'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l4 6-10 13L2 9Z" /><path d="M11 3 8 9l4 13 4-13-3-6" /><path d="M2 9h20" /></svg>
+            <svg v-else-if="perkKind(p) === 'genesis'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l4 6-10 13L2 9Z" /><path d="M11 3 8 9l4 13 4-13-3-6" /><path d="M2 9h20" /></svg>
             <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3z" /></svg>
           </NxIconTile>
           <text class="spu-th">{{ thresholdText(p.threshold) }}</text>
@@ -34,7 +34,7 @@
              改为明确说明暂停,并保留档位可见(不隐藏已获得的权益说明)。 -->
         <text v-else-if="!isBusinessReady(p)" class="spu-bt" :class="{ 'spu-bt--w': isBusinessSuspended(p) }">{{ isBusinessSuspended(p) ? w.suspended : w.pending }}</text>
         <view v-else-if="isUnlocked(p)" class="spu-bt">
-          <view class="spu-act-hit" role="button" tabindex="0" :aria-disabled="claimBusy || (remoteApiEnabled && faucet.remoteReadState !== 'ready')" :aria-busy="claimBusy" @click="handleClaim(p)" @keydown.enter.prevent="handleClaim(p)" @keydown.space.prevent="handleClaim(p)">
+          <view class="spu-act-hit" role="button" tabindex="0" :aria-disabled="claimingId !== null || (remoteApiEnabled && faucet.remoteReadState !== 'ready')" :aria-busy="claimingId === p.id" @click="handleClaim(p)" @keydown.enter.prevent="handleClaim(p)" @keydown.space.prevent="handleClaim(p)">
             <view class="spu-act nx-frosted-button"><text>{{ w.activate }}</text><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></view>
           </view>
         </view>
@@ -64,7 +64,8 @@
 <script setup lang="ts">
 import { genesisShowcaseRouteUnavailable, isStakingVisibilityRoute, navTo } from "@/lib/route";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
-import { computed, ref, watch, type CSSProperties } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
+import { onHide } from "@dcloudio/uni-app";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
@@ -78,6 +79,7 @@ import { useQuestTargetAvailability } from "@/composables/use-quest-target-avail
 import { questActionDomain } from "@/lib/quest-business-availability";
 import { useGenesisSaleGate } from "@/composables/use-genesis-sale-gate";
 import { genesisBlockIsKnownUnavailable } from "@/store/genesis-config";
+import type { StreakBadgeKind } from "@/lib/streak-badge-art";
 
 interface PowerUp {
   id: StreakPowerUpId;
@@ -103,7 +105,18 @@ const w = computed(() => t.value.daily.powerUps as unknown as Record<string, str
 const faucet = useNexFaucet();
 const config = useConfig();
 const powerUp = useDailyPowerUp();
-const claimBusy = ref(false);
+// The perk waiting for its activation result, then the same perk while its badge lights up.
+const claimingId = ref<StreakPowerUpId | null>(null);
+const ignitingId = ref<StreakPowerUpId | null>(null);
+// Length of the badge-lighting animation; the toast and the jump wait for it.
+const IGNITE_MS = 1600;
+let pageVisit = 0;
+function leavePage() {
+  pageVisit += 1;
+  ignitingId.value = null;
+}
+onHide(leavePage);
+onUnmounted(leavePage);
 watch(() => faucet.remotePowerUps, (rows) => {
   if (remoteApiEnabled && rows.length) powerUp.reconcileRemotePowerUps(rows);
 }, { immediate: true });
@@ -207,67 +220,75 @@ const footerNextText = computed(() =>
 );
 const footerAllText = computed(() => fmt(w.value.footerAll, { n: activatedCount.value }));
 
+type PerkState = "locked" | "ready" | "claiming" | "igniting" | "activated" | "suspended" | "pending";
+// The stores flip to ACTIVATED as soon as the receipt arrives, so the two transient states come first.
+function perkState(p: PowerUp): PerkState {
+  if (ignitingId.value === p.id) return "igniting";
+  if (claimingId.value === p.id) return "claiming";
+  if (isClaimed(p.id)) return "activated";
+  if (isBusinessSuspended(p)) return "suspended";
+  if (isBusinessPending(p)) return "pending";
+  return isUnlocked(p) ? "ready" : "locked";
+}
+
 async function handleClaim(p: PowerUp) {
   if (remoteApiEnabled && faucet.remoteReadState !== 'ready') return;
-  if (!isBusinessReady(p) || claimBusy.value || isClaimed(p.id)) return;
-  if (remoteApiEnabled) {
-    claimBusy.value = true;
-    const accountScope = captureAccountScope();
-    try {
+  if (!isBusinessReady(p) || claimingId.value || isClaimed(p.id)) return;
+  const accountScope = captureAccountScope();
+  const visit = pageVisit;
+  claimingId.value = p.id;
+  try {
+    let readback: Promise<boolean> | undefined;
+    if (remoteApiEnabled) {
       const result = await powerUp.claimRemote(p.id, p.remoteId);
       if (!isCurrentAccountScope(accountScope)) return;
       if (result.outcome === "activated") {
         // Apply the authoritative activation receipt immediately so a transient
         // points/state failure never reverts the UI back to "Activate".
         faucet.applyActivatedPowerUp(result.powerUpId, result.powerUpCode);
-        await faucet.refreshRemote();
-        if (!isCurrentAccountScope(accountScope)) return;
-        toast.success(fmt(w.value.toastTitle, { name: powerUps.value.find((current) => current.id === p.id)?.labelText ?? p.labelText }), p.descText || w.value.toastBody);
-        // Remote targetPath is the server canonical href. Navigate only after
-        // activation is confirmed; a failed claim remains retryable in the store.
-        const target = canonicalPowerUpTarget(p.href);
-        if (target) navTo(target);
-      } else if (result.outcome === "unknown") {
-        // Receipt itself is unknown: keep the original idempotency key and
-        // pending-verification state, then read back faucet to reconcile (or
-        // let the daily page's read auto-recovery reconcile if readback fails).
-        const refreshed = await faucet.refreshRemote();
-        if (!isCurrentAccountScope(accountScope)) return;
-        if (refreshed && isClaimed(p.id)) {
-          toast.success(fmt(w.value.toastTitle, { name: powerUps.value.find((current) => current.id === p.id)?.labelText ?? p.labelText }), p.descText || w.value.toastBody);
-          const target = canonicalPowerUpTarget(p.href);
-          if (target) navTo(target);
-        } else {
-          toast.error(w.value.activateFailed);
-        }
+        readback = faucet.refreshRemote();
       } else {
-        toast.error(w.value.activateFailed);
+        // Unknown receipt: keep the original idempotency key and pending-verification
+        // state, then read back faucet to reconcile (or let the daily page's read
+        // auto-recovery reconcile if readback fails).
+        const confirmed = result.outcome === "unknown" && await faucet.refreshRemote() && isClaimed(p.id);
+        if (visit !== pageVisit || !isCurrentAccountScope(accountScope)) return;
+        if (!confirmed) {
+          toast.error(w.value.activateFailed);
+          return;
+        }
       }
-    } finally { claimBusy.value = false; }
-    return;
+    } else if (!powerUp.claim(p.id).ok) {
+      // 这一档增益在别处已经激活过,store 已把最新领取态刷回来 —— 说清楚,别让用户点了没反应。
+      toast.warn(t.value.errors.staleTitle, t.value.errors.staleMsg);
+      return;
+    }
+    if (visit !== pageVisit) return;
+    ignitingId.value = p.id;
+    await Promise.all([readback, new Promise<void>((resolve) => { setTimeout(resolve, IGNITE_MS); })]);
+    // Leaving the page or switching accounts cancels the toast and the jump.
+    if (visit !== pageVisit || !isCurrentAccountScope(accountScope)) return;
+    toast.success(fmt(w.value.toastTitle, { name: p.labelText }));
+    // The check-in boost has no destination and stays on this page.
+    const target = remoteApiEnabled ? canonicalPowerUpTarget(p.href) : p.href;
+    if (target) navTo(target);
+  } finally {
+    claimingId.value = null;
+    ignitingId.value = null;
   }
-  const r = powerUp.claim(p.id);
-  if (r.ok) {
-    toast.success(fmt(w.value.toastTitle, { name: p.labelText }), p.descText || w.value.toastBody);
-  } else if (r.conflict) {
-    // 这一档增益在别处已经激活过,store 已把最新领取态刷回来 —— 说清楚,别让用户点了没反应。
-    toast.warn(t.value.errors.staleTitle, t.value.errors.staleMsg);
-  }
-  // Route into the deeper linked touchpoint; the check-in boost has none and stays on this page.
-  if (p.href) navTo(p.href);
 }
 
 // Icon and tint follow the server code: team / streak badge / check-in boost / Genesis; anything else is a generic perk.
-function perkKind(p: PowerUp): "team" | "badge" | "boost" | "gem" | "other" {
+function perkKind(p: PowerUp): StreakBadgeKind {
   const code = p.code.toUpperCase();
   if (code === "ROYALTY_BOOST") return "team";
-  if (code === "STREAK_BADGE") return "badge";
+  if (code === "STREAK_BADGE") return "streak";
   if (p.effectType === "CHECKIN_MULTIPLIER" || code.includes("CHECKIN")) return "boost";
-  if (code === "GENESIS_ALLOWLIST") return "gem";
+  if (code === "GENESIS_ALLOWLIST") return "genesis";
   return "other";
 }
-const PERK_TINT = { team: "var(--v5-aura-sky)", badge: "var(--v5-warning)", boost: "var(--v5-warning)", gem: "var(--v5-brand-2)", other: "var(--v5-tech-cyan)" } as const;
-const PERK_TONE = { team: "sky", badge: "amber", boost: "amber", gem: "coral", other: "teal" } as const;
+const PERK_TINT = { team: "var(--v5-aura-sky)", streak: "var(--v5-warning)", boost: "var(--v5-warning)", genesis: "var(--v5-brand-2)", other: "var(--v5-tech-cyan)" } as const;
+const PERK_TONE = { team: "sky", streak: "amber", boost: "amber", genesis: "coral", other: "teal" } as const;
 function isOpenSlot(p: PowerUp): boolean {
   return !isClaimed(p.id) && isBusinessReady(p) && !isUnlocked(p);
 }
