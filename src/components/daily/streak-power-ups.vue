@@ -342,7 +342,7 @@ const powerUp = useDailyPowerUp();
 // The perk waiting for its activation result (in the store, so it outlives this page; a result that never came back
 // keeps it waiting until a read shows it), then the same perk while its badge lights up.
 const claimingId = computed(() => powerUp.claimingId
-  ?? powerUps.value.find((p) => faucet.unresolvedCommands.some((command) => command.kind === "powerUp" && command.id === p.remoteId))?.id
+  ?? powerUps.value.find((p) => faucet.unresolvedCommands.some(({ command }) => command.kind === "powerUp" && command.id === p.remoteId))?.id
   ?? null);
 const ignitingId = ref<StreakPowerUpId | null>(null);
 // Length of the badge-lighting animation; the toast and the jump wait for it.
@@ -356,7 +356,7 @@ function leavePage() {
   if (ignitingId.value !== null) powerUp.claimingId = null;
   ignitingId.value = null;
 }
-onShow(() => { shown = true; });
+onShow(() => { shown = true; tellSettled(); });
 onHide(leavePage);
 onUnmounted(leavePage);
 watch(() => faucet.remotePowerUps, (rows) => {
@@ -468,7 +468,6 @@ async function handleClaim(p: PowerUp) {
   const visit = pageVisit;
   powerUp.claimingId = p.id;
   try {
-    let readback: Promise<boolean> | undefined;
     if (remoteApiEnabled) {
       const result = await powerUp.claimRemote(p.id, p.remoteId);
       if (!isCurrentAccountScope(accountScope)) return;
@@ -476,16 +475,17 @@ async function handleClaim(p: PowerUp) {
         // Apply the authoritative activation receipt immediately so a transient
         // points/state failure never reverts the UI back to "Activate".
         faucet.applyActivatedPowerUp(result.powerUpId, result.powerUpCode);
-        readback = faucet.refreshRemote();
+        // The receipt is the result: the toast and the jump do not wait for this read.
+        void faucet.refreshRemote();
       } else {
         // Unknown receipt: keep the original idempotency key and pending-verification
         // state, then read back; if that fails too, the page's read recovery settles it.
         const outcome = result.outcome === "unknown"
-          ? await faucet.readBackCommand({ kind: "powerUp", id: result.powerUpId }) : "refused";
+          ? await faucet.readBackCommand({ kind: "powerUp", id: result.powerUpId }, result.cause) : "refused";
         if (visit !== pageVisit || !isCurrentAccountScope(accountScope)) return;
         if (outcome !== "done") {
-          if (outcome === "unknown") toast.info(t.value.ui.resultChecking);
-          else toast.error(w.value.activateFailed);
+          // Unknown: the badge stays 激活中 until a read shows the result.
+          if (outcome === "refused") toast.error(w.value.activateFailed);
           return;
         }
       }
@@ -496,7 +496,7 @@ async function handleClaim(p: PowerUp) {
     }
     if (visit !== pageVisit) return;
     ignitingId.value = p.id;
-    await Promise.all([readback, new Promise<void>((resolve) => { setTimeout(resolve, IGNITE_MS); })]);
+    await new Promise<void>((resolve) => { setTimeout(resolve, IGNITE_MS); });
     // Leaving the page or switching accounts cancels the toast and the jump.
     if (visit !== pageVisit || !isCurrentAccountScope(accountScope)) return;
     toast.success(fmt(w.value.toastTitle, { name: p.labelText }));
@@ -509,16 +509,17 @@ async function handleClaim(p: PowerUp) {
     if (ignitingId.value === p.id) ignitingId.value = null;
   }
 }
-// A later read showed the result: tell it once, without the animation or the jump.
-watch(() => faucet.settledCommands, (settled) => {
+// A later read showed the result (perhaps while this page was away): tell it once, without the animation or the jump.
+function tellSettled() {
   if (!shown) return;
-  for (const { command, done } of settled) {
-    if (command.kind !== "powerUp") continue;
-    const p = powerUps.value.find((item) => item.remoteId === command.id);
-    if (done && p) toast.success(fmt(w.value.toastTitle, { name: p.labelText }));
-    else if (!done) toast.error(w.value.activateFailed);
+  for (const p of powerUps.value) {
+    for (const { done } of faucet.takeSettled((command) => command.kind === "powerUp" && command.id === p.remoteId)) {
+      if (done) toast.success(fmt(w.value.toastTitle, { name: p.labelText }));
+      else toast.error(w.value.activateFailed);
+    }
   }
-});
+}
+watch(() => [faucet.settledCommands, powerUps.value], tellSettled, { immediate: true });
 
 // Icon and artwork kind follow the server code: team / streak badge / check-in boost / Genesis; anything else is generic.
 function perkKind(p: PowerUp): StreakBadgeKind {
