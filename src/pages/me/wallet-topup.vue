@@ -114,7 +114,7 @@
       <iframe :src="bankCashier.url" :title="payCopy.bankPage" referrerpolicy="no-referrer"
         sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox" />
     </view>
-    <view class="nx-bankpage__foot" aria-hidden="true" />
+    <view class="nx-bankpage__foot" aria-hidden="true"><view /><view /><view /></view>
     <view class="nx-bankpage__tray nx-glass-bar">
       <NxButton variant="primary" :label="payCopy.paidReturn" @click="closeBankCashier" />
     </view>

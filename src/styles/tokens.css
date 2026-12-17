@@ -1174,16 +1174,20 @@ body {
 .nx-bankpage__frost::after { content: ""; background: linear-gradient(to top, rgb(255 255 255 / 0) 0px, rgb(255 255 255 / 0.017) 12px, rgb(255 255 255 / 0.064) 24px, rgb(255 255 255 / 0.134) 36px, rgb(255 255 255 / 0.218) 48px, rgb(255 255 255 / 0.31) 60px, rgb(255 255 255 / 0.402) 72px, rgb(255 255 255 / 0.486) 84px, rgb(255 255 255 / 0.556) 96px, rgb(255 255 255 / 0.603) 108px, rgb(255 255 255 / 0.62) 120px); }
 .nx-bankpage__frame { flex: 1; min-height: 0; background: #fff; }
 .nx-bankpage__frame iframe { display: block; width: 100%; height: 100%; border: 0; }
-/* Space the bank page leaves for the floating button (04 §4.0): L 48 + its distance off the screen bottom + 16 above it. */
-.nx-bankpage__foot { position: relative; flex: none; height: calc(48px + var(--nx-tray-bottom) + 16px); }
+/* Space the bank page leaves for the floating button: L 48 + its distance off the screen bottom. Above the button the bank page
+   fades into the page colour on the top frost's curve, mirrored: three blur bands, each shorter and stronger towards the button,
+   under a wash that reaches the page colour at the button's top edge. The button floats on that smooth gradient, and the 48px fade
+   is the gap 04 §4.0 keeps between content and the button. The fade takes no touches. */
+.nx-bankpage__foot { position: relative; flex: none; height: calc(48px + var(--nx-tray-bottom)); }
 .nx-bankpage__tray { position: absolute; z-index: 1; display: grid; }
-.nx-bankpage__foot::before, .nx-bankpage__foot::after { content: ""; position: absolute; inset: auto 0 100%; height: 20px; pointer-events: none;
-  mask-image: linear-gradient(to top, #000, rgb(0 0 0 / .74) 19%, rgb(0 0 0 / .46) 40%, rgb(0 0 0 / .2) 64%, rgb(0 0 0 / .05) 85%, transparent); -webkit-mask-image: linear-gradient(to top, #000, rgb(0 0 0 / .74) 19%, rgb(0 0 0 / .46) 40%, rgb(0 0 0 / .2) 64%, rgb(0 0 0 / .05) 85%, transparent); }
-.nx-bankpage__foot::before { backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-.nx-bankpage__foot::after { background: #fff; }
+.nx-bankpage__foot > *, .nx-bankpage__foot::after { position: absolute; inset: auto 0 100%; pointer-events: none; }
+.nx-bankpage__foot > :nth-child(1) { height: 48px; backdrop-filter: blur(1px); -webkit-backdrop-filter: blur(1px); mask-image: linear-gradient(to bottom, transparent 0px, rgb(0 0 0 / 0.043) 6px, rgb(0 0 0 / 0.156) 12px, rgb(0 0 0 / 0.316) 18px, rgb(0 0 0 / 0.5) 24px, rgb(0 0 0 / 0.684) 30px, rgb(0 0 0 / 0.844) 36px, rgb(0 0 0 / 0.957) 42px, #000 48px); -webkit-mask-image: linear-gradient(to bottom, transparent 0px, rgb(0 0 0 / 0.043) 6px, rgb(0 0 0 / 0.156) 12px, rgb(0 0 0 / 0.316) 18px, rgb(0 0 0 / 0.5) 24px, rgb(0 0 0 / 0.684) 30px, rgb(0 0 0 / 0.844) 36px, rgb(0 0 0 / 0.957) 42px, #000 48px); }
+.nx-bankpage__foot > :nth-child(2) { height: 36px; backdrop-filter: blur(3px) saturate(120%); -webkit-backdrop-filter: blur(3px) saturate(120%); mask-image: linear-gradient(to bottom, transparent 0px, rgb(0 0 0 / 0.043) 5px, rgb(0 0 0 / 0.156) 9px, rgb(0 0 0 / 0.316) 14px, rgb(0 0 0 / 0.5) 18px, rgb(0 0 0 / 0.684) 23px, rgb(0 0 0 / 0.844) 27px, rgb(0 0 0 / 0.957) 32px, #000 36px); -webkit-mask-image: linear-gradient(to bottom, transparent 0px, rgb(0 0 0 / 0.043) 5px, rgb(0 0 0 / 0.156) 9px, rgb(0 0 0 / 0.316) 14px, rgb(0 0 0 / 0.5) 18px, rgb(0 0 0 / 0.684) 23px, rgb(0 0 0 / 0.844) 27px, rgb(0 0 0 / 0.957) 32px, #000 36px); }
+.nx-bankpage__foot > :nth-child(3) { height: 24px; backdrop-filter: blur(6px) saturate(135%); -webkit-backdrop-filter: blur(6px) saturate(135%); mask-image: linear-gradient(to bottom, transparent 0px, rgb(0 0 0 / 0.043) 3px, rgb(0 0 0 / 0.156) 6px, rgb(0 0 0 / 0.316) 9px, rgb(0 0 0 / 0.5) 12px, rgb(0 0 0 / 0.684) 15px, rgb(0 0 0 / 0.844) 18px, rgb(0 0 0 / 0.957) 21px, #000 24px); -webkit-mask-image: linear-gradient(to bottom, transparent 0px, rgb(0 0 0 / 0.043) 3px, rgb(0 0 0 / 0.156) 6px, rgb(0 0 0 / 0.316) 9px, rgb(0 0 0 / 0.5) 12px, rgb(0 0 0 / 0.684) 15px, rgb(0 0 0 / 0.844) 18px, rgb(0 0 0 / 0.957) 21px, #000 24px); }
+.nx-bankpage__foot::after { content: ""; height: 48px; background: linear-gradient(to bottom, rgb(255 255 255 / 0) 0px, rgb(255 255 255 / 0.028) 5px, rgb(255 255 255 / 0.104) 10px, rgb(255 255 255 / 0.216) 14px, rgb(255 255 255 / 0.352) 19px, rgb(255 255 255 / 0.5) 24px, rgb(255 255 255 / 0.648) 29px, rgb(255 255 255 / 0.784) 34px, rgb(255 255 255 / 0.896) 38px, rgb(255 255 255 / 0.972) 43px, #fff 48px); }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .nx-bankpage__frost { bottom: 0; }
-  .nx-bankpage__frost > *, .nx-bankpage__foot::before { display: none; }
+  .nx-bankpage__frost > *, .nx-bankpage__foot > * { display: none; }
   .nx-bankpage__frost::after { background: #fff; }
 }
 .nx-home-empty-plinth { position: absolute; width: 92%; height: 26px; bottom: 14px; left: 4%; border-radius: 50%; background: linear-gradient(175deg, color-mix(in srgb, var(--v5-ink) 5%, transparent), var(--v5-liquid-rim) 48%, color-mix(in srgb, var(--v5-surface-3) 30%, transparent) 56%, transparent); box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--v5-ink-3) 40%, transparent), inset 0 1px 1px var(--v5-liquid-highlight), inset 0 -3px 1px var(--v5-liquid-rim), 0 8px 12px color-mix(in srgb, var(--v5-ink) 8%, transparent); }

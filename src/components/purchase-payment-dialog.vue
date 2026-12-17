@@ -244,9 +244,9 @@
       <iframe :src="cashierUrl" :title="copy.bankPage" referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox" />
       <!-- #endif -->
     </view>
-    <!-- The bank page ends above the space kept for the floating button (04 §4.0), so nothing in it is covered. The bank page
-         does not close itself; returning keeps the automatic checks running. -->
-    <view class="nx-bankpage__foot" aria-hidden="true" />
+    <!-- The bank page ends at the floating button's top edge and fades into the page colour over its last 48px, which still take
+         touches. The bank page does not close itself; returning keeps the automatic checks running. -->
+    <view class="nx-bankpage__foot" aria-hidden="true"><view /><view /><view /></view>
     <view class="nx-bankpage__tray nx-glass-bar">
       <NxButton :label="copy.paidReturn" variant="primary" @click="payment.confirmCashierPayment" />
     </view>
@@ -314,9 +314,9 @@ const payment = usePurchasePayment(), s = payment.state, app = useApp(), locale 
 // Orders and the order detail show their payments in place, so they hide the floating bar.
 const props = withDefaults(defineProps<{ showResume?: boolean }>(), { showResume: true });
 const URGENT_MS = 5 * 60000;
-// Space the bank page leaves for the floating button (04 §4.0): L 48 + 22 off the screen bottom + 16 above it, so the native
-// view never resizes.
-const CASHIER_FOOT = 86;
+// Space the bank page leaves for the floating button: L 48 + 22 off the screen bottom (the fade over the bank page's last 48px
+// is the gap 04 §4.0 keeps above the button), so the native view never resizes.
+const CASHIER_FOOT = 70;
 const active = ref(true);
 const copy = computed(() => purchasePaymentCopy(locale.code));
 const t = useT();
