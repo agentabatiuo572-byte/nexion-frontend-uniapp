@@ -159,7 +159,7 @@ export const demoOptions = {
   checkoutState:[['ordinary','普通结算'],['replace','容量已满·需选择替换'],['capacity-error','容量读取失败']],
   // B157: trial conversion, trade-in and keep-old-device purchases send USDT through a wallet top-up (policy purchaseUsdtRoutes).
   purchaseTopupState:[['off','路由关闭（照旧建外部付款单）'],['on','试用转购／以旧换新／保留旧机 USDT 走充值'],['stale','路由打开 · 报价先返回一次 PURCHASE_USDT_USE_TOPUP'],['create-409','报价照常 · 建单返回一次 PURCHASE_USDT_USE_TOPUP']],
-  powerUpState:[['default','默认连签增益'],['staking','含质押活动入口（/wallet/staking）'],['ready','连签徽章 · 18 天，第二枚可激活'],['first','连签徽章 · 0 天，都未解锁'],['near','连签徽章 · 6 天，第一枚差 1 天'],['two-ready','连签徽章 · 15 天，两枚可激活'],['all','连签徽章 · 32 天，全部激活'],['rebuilt','连签徽章 · 断签后重签 2 天'],['pending','连签徽章 · 18 天，一档状态待核实'],['single','连签徽章 · 只开一档'],['failed','连签徽章 · 18 天，激活会失败']],
+  powerUpState:[['default','默认连签增益'],['staking','含质押活动入口（/wallet/staking）'],['ready','连签徽章 · 18 天，第二枚可激活'],['first','连签徽章 · 0 天，都未解锁'],['near','连签徽章 · 6 天，第一枚差 1 天'],['two-ready','连签徽章 · 15 天，两枚可激活'],['all','连签徽章 · 32 天，全部激活'],['rebuilt','连签徽章 · 断签后重签 2 天'],['pending','连签徽章 · 18 天，Genesis 状态待核实（配合 Genesis 开放）'],['single','连签徽章 · 只开一档'],['failed','连签徽章 · 18 天，激活会失败'],['slow','连签徽章 · 15 天，两枚可激活，激活要等 4 秒']],
   withdrawLimitState:[['open','今日仍可提现'],['used','今日提现次数已用完（1 / 1）']],
   topupChannels:[['all','充值通道均启用'],['bank-off','充值银行未配置'],['erc20-off','充值 ERC20 未配置'],['usdt-off','充值 USDT 未配置']],
   computeState:[['app','App 默认（v1 任务）'],['cycles','服务端周期 v3'],['running','v2 运行中'],['queued','v2 排队'],['verifying','v2 核验'],['recovering','v2 恢复'],['pending','v2 待结算'],['blocked','v2 结算受阻'],['failed','v2 失败'],['cancelled','v2 已取消']],
@@ -2201,11 +2201,10 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
         status:owned?'UNLOCKED':'LOCKED',unlockedAt:owned?new Date(now).toISOString():null};
     }));
     // Route badges keep the seeded Chinese name (the App localizes them); the check-in boost is the B17 multiplier.
-    data.powerUps=[[1,'ROYALTY_BOOST','团队成长徽章','/team',7,'ROUTE_BADGE','连续签到 7 天可查看团队成长权益',null],[2,'STREAK_BADGE','连续签到徽章','/me/rewards',14,'ROUTE_BADGE','连续签到 14 天解锁专属徽章',null],[3,'CHECKIN_BOOST',localized(badgeLocale,'签到加成','Check-in boost','Thưởng điểm danh'),'/daily',30,'CHECKIN_MULTIPLIER','1.5',null],[4,'GENESIS_ALLOWLIST','Genesis 资格入口','/market/genesis',60,'ROUTE_BADGE','连续签到 60 天解锁 Genesis 资格入口',state.genesisShowcaseState==='open'],
-      ...(state.powerUpState==='staking'?[[5,'STAKING_APY','质押活动入口','/wallet/staking',21,'ROUTE_BADGE','连续签到 21 天解锁质押活动入口',true]]
-        :state.powerUpState==='pending'?[[5,'STAKING_APY','质押活动入口','/wallet/staking',30,'ROUTE_BADGE','连续签到 30 天解锁质押活动入口',null]]:[])]
+    data.powerUps=[[1,'ROYALTY_BOOST','团队成长徽章','/team',7,'ROUTE_BADGE','连续签到 7 天可查看团队成长权益',null],[2,'STREAK_BADGE','连续签到徽章','/me/rewards',14,'ROUTE_BADGE','连续签到 14 天解锁专属徽章',null],[3,'CHECKIN_BOOST',localized(badgeLocale,'签到加成','Check-in boost','Thưởng điểm danh'),'/daily',30,'CHECKIN_MULTIPLIER','1.5',null],[4,'GENESIS_ALLOWLIST','Genesis 资格入口','/market/genesis',60,'ROUTE_BADGE','连续签到 60 天解锁 Genesis 资格入口',state.powerUpState==='pending'?null:state.genesisShowcaseState==='open'],
+      ...(state.powerUpState==='staking'?[[5,'STAKING_APY','质押活动入口','/wallet/staking',21,'ROUTE_BADGE','连续签到 21 天解锁质押活动入口',true]]:[])]
       // The badge scenes show the tiers production has on: no Genesis entry, or a single tier.
-      .filter(([powerUpId])=>!demoBadgeScenes[state.powerUpState]||(state.powerUpState==='single'?powerUpId===2:state.powerUpState==='pending'?[1,2,5].includes(powerUpId):powerUpId!==4))
+      .filter(([powerUpId])=>!demoBadgeScenes[state.powerUpState]||(state.powerUpState==='single'?powerUpId===2:powerUpId!==(state.powerUpState==='pending'?3:4)))
       .map(([powerUpId,powerUpCode,name,targetPath,unlockStreakDays,effectType,effectValue,businessAvailable])=>({powerUpId,powerUpCode,name,unlockStreakDays,targetPath,effectType,effectValue,status:state.powerUps?.includes(powerUpId)?'ACTIVATED':data.streak.currentStreak>=unlockStreakDays?'AVAILABLE':'LOCKED',businessAvailable}));
     if(state.scopeState==='mixed') data.powerUps.push(
       {powerUpId:5,powerUpCode:'STAKING_APY',name:'质押活动入口',unlockStreakDays:30,targetPath:'/wallet/staking',effectType:'ROUTE_BADGE',effectValue:'0',status:'LOCKED',businessAvailable:true},
