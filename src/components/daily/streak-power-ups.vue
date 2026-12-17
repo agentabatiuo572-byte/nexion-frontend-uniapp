@@ -665,7 +665,8 @@ const shelfStyle = computed<CSSProperties>(() => {
     gridTemplateColumns: weights.map((v) => `${v}fr`).join(" "),
   };
   if (isScroll) {
-    style.width = `calc(${((totalWeight / 3.6) * 100).toFixed(2)}% + 30px)`;
+    // The next tier peeks in from the edge; a side column never gets narrower than a six-character name.
+    style.width = `max(calc(${((totalWeight / 3.68) * 100).toFixed(2)}% + 24px), ${(totalWeight * 91 + 24).toFixed(1)}px)`;
   }
   return style;
 });
@@ -763,7 +764,7 @@ const railState = computed(() => {
   }
   const pos = (f: number) =>
     isScroll
-      ? `calc(6px + (100% - 30px) * ${f.toFixed(5)})`
+      ? `calc((100% - 24px) * ${f.toFixed(5)})`
       : `${(f * 100).toFixed(3)}%`;
   const nodes = centerFractions.map((f) => pos(f));
   const nextIdx = entries.findIndex((e) => e.p.threshold > s);
@@ -917,8 +918,8 @@ function statusAriaLabel(p: PowerUp, statusText: string): string {
   overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
-  mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent);
 }
 .spu-shelfbox--scroll::-webkit-scrollbar {
   display: none;
@@ -932,7 +933,6 @@ function statusAriaLabel(p: PowerUp, statusText: string): string {
   align-items: stretch;
 }
 .spu-shelf--scroll {
-  padding-inline-start: 6px;
   padding-inline-end: var(--v5-space-6);
   box-sizing: border-box;
 }
@@ -1236,11 +1236,14 @@ function statusAriaLabel(p: PowerUp, statusText: string): string {
   display: block;
   max-width: 100%;
   margin-block-start: var(--v5-space-1);
-  padding-inline: var(--v5-space-1);
+  padding-inline: 2px;
   font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5);
   color: var(--v5-ink);
   word-break: keep-all;
   overflow-wrap: break-word;
+}
+.spu-shelf--scroll .spu-nm {
+  padding-inline: 0;
 }
 .spu-nm--muted {
   color: var(--v5-ink-3);
@@ -1278,10 +1281,15 @@ function statusAriaLabel(p: PowerUp, statusText: string): string {
   justify-content: center;
   gap: var(--v5-space-1);
   max-width: 100%;
-  padding-inline: var(--v5-space-1);
 }
 .spu-left svg {
   flex: none;
+}
+.spu-shelf--scroll .spu-st {
+  padding-inline: 0;
+}
+.spu-shelf--scroll .spu-left {
+  gap: 2px;
 }
 .spu-left__tx {
   min-width: 0;
