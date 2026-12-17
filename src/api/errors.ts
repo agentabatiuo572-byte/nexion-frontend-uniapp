@@ -154,6 +154,20 @@ export function isAmbiguousOutcome(error: unknown): boolean {
 /** What a page may say about a command: the server's answer, or not known yet. */
 export type CommandOutcome = "done" | "refused" | "unknown";
 
+/** How long a request whose answer was lost may still be running on the server. */
+const LOST_ANSWER_MS = 30_000;
+
+/**
+ * After a failed command: from when a read that does not show its effect means it did not happen.
+ * null = refused, nothing to read. A 409 is an answer too, and only says the state is not what the command expected
+ * (perhaps an earlier try already did it), so the next read is enough; IDEMPOTENCY_* means the first try is still running.
+ */
+export function commandSettlesFrom(error: unknown): number | null {
+  if (error instanceof ApiError && (error.kind === "http" ? error.status === 409 : error.kind === "business" && error.code === 409)
+    && !error.message.startsWith("IDEMPOTENCY_")) return 0;
+  return isAmbiguousOutcome(error) ? Date.now() + LOST_ANSWER_MS : null;
+}
+
 /** Opt-in for session/phone commands whose envelope code carries an HTTP status. */
 export function isAmbiguousEnvelopeOutcome(error: unknown): boolean {
   return isAmbiguousOutcome(error instanceof ApiError && error.kind === "business"

@@ -47,6 +47,7 @@ import { useAuditUiCopy } from '@/i18n/audit-ui';
 import { useT } from '@/i18n/use-t';
 import { toast } from '@/store/ui';
 import { geoPolicyUserMessage } from '@/api/geo-policy-error';
+import { coverageRefusalText } from '@/lib/coverage-refusal';
 import { dailyCheckInSuccessCopy } from '@/pages/daily/daily-success-copy';
 import { dailyBaseReward, dailyMilestoneRewardText, dailyRewardLabels } from '@/pages/daily/daily-reward-view';
 import type { CanonicalDailyMilestone } from '@/api/points-api';
@@ -57,7 +58,7 @@ const faucet = useNexFaucet(), app = useApp(), locale = useLocaleStore(), copy =
 // Today's ping runs only while the row is on screen and its page is shown.
 const loops = useLoopsInView('.daily-check-in-row');
 const loopRef = loops.elRef;
-const submitting = ref(false);
+const submitting = computed(() => faucet.sending.has('checkIn'));
 const rewardFeedback = ref<{ title: string; body: string } | null>(null);
 // The today node fills once after a confirmed check-in; it resets when the page is left.
 const filledToday = ref(false);
@@ -66,7 +67,7 @@ const ready = computed(() => remoteApiEnabled && (faucet.remoteReadState === 're
   || (['loading','error'].includes(faucet.remoteReadState) && faucet.remoteHasSnapshot)));
 const checked = computed(() => ready.value && faucet.remoteCheckedInToday);
 // A check-in whose result never came back: the row says so and leads to the check-in page until a read shows it.
-const unresolvedCheckIn = computed(() => faucet.unresolvedCommands.some((command) => command.kind === 'checkIn'));
+const unresolvedCheckIn = computed(() => faucet.unresolvedCommands.some(({ command }) => command.kind === 'checkIn'));
 // A kept snapshot looks the same while it re-reads or waits out a transient failure (R1); only a refusal or no snapshot changes it.
 const refreshingSnapshot = computed(() => faucet.remoteHasSnapshot && !unresolvedCheckIn.value
   && (faucet.remoteReadState === 'loading' || faucet.remoteReadState === 'error' && faucet.remoteReadRetryable));
@@ -115,20 +116,20 @@ useAutoRecovery({
   repeatWhile: () => faucet.unresolvedCommands.length > 0,
 });
 /** The check-in result, whether it came back at once or a later read showed it. */
-function tellCheckIn(done: boolean) {
+function tellCheckIn(done: boolean, reason?: string) {
   if (done) { toast.success(t.value.daily.checkedInShort, fmt(t.value.daily.streakSummary, { n: faucet.signInStreak })); filledToday.value = true; }
-  else toast.error(t.value.daily.checkInFailed);
+  else toast.error(reason ?? t.value.daily.checkInFailed);
 }
-watch(() => faucet.settledCommands, (settled) => {
-  const checkIn = visible ? settled.find(({ command }) => command.kind === 'checkIn') : undefined;
-  if (checkIn) tellCheckIn(checkIn.done);
-});
+function tellSettled() {
+  if (visible) for (const { done } of faucet.takeSettled(command => command.kind === 'checkIn')) tellCheckIn(done);
+}
+watch(() => faucet.settledCommands, tellSettled);
 function openDaily() {
   if (!visible) return;
   navTo('/pages/daily/daily');
 }
-onMounted(() => refresh());
-onShow(() => { visible = true; refresh(); });
+onMounted(() => { tellSettled(); refresh(); });
+onShow(() => { visible = true; tellSettled(); refresh(); });
 onHide(() => { visible = false; visit++; rewardFeedback.value = null; filledToday.value = false; });
 onUnmounted(() => { visible = false; visit++; });
 watch(() => [app.accountKey, app.accountBindingEpoch, locale.code], () => {
@@ -140,15 +141,11 @@ async function checkIn() {
   if (submitting.value || !visible || refreshingSnapshot.value) return;
   if (faucet.remoteReadState !== 'ready' || checked.value) { navTo('/pages/daily/daily'); return; }
   const scope = `${app.accountKey}:${app.accountBindingEpoch}:${visit}`;
-  submitting.value = true;
-  try {
-    const result = await faucet.checkInRemote();
-    if (!visible || scope !== `${app.accountKey}:${app.accountBindingEpoch}:${visit}`) return;
-    if (result.ok) { rewardFeedback.value = dailyCheckInSuccessCopy(result, t.value.daily); filledToday.value = true; }
-    else if (result.readBack === 'unknown') toast.info(t.value.ui.resultChecking);
-    else if (result.readBack) tellCheckIn(result.readBack === 'done');
-    else { toast.error(result.reason === 'B1_COVERAGE_BELOW_REDLINE' ? t.value.binary.blockReasons.COVERAGE_BELOW_REDLINE : result.reason === 'B1_COVERAGE_DATA_UNAVAILABLE' ? t.value.binary.blockReasons.B1_COVERAGE_UNRELIABLE : t.value.daily.checkInFailed); }
-  } finally { submitting.value = false; }
+  const result = await faucet.checkInRemote();
+  if (!visible || scope !== `${app.accountKey}:${app.accountBindingEpoch}:${visit}`) return;
+  if (result.ok) { rewardFeedback.value = dailyCheckInSuccessCopy(result, t.value.daily); filledToday.value = true; }
+  // An unknown result needs no message: the row says it until a read shows it.
+  else if (result.readBack !== 'unknown') tellCheckIn(result.readBack === 'done', coverageRefusalText(result.reason, t.value.binary.blockReasons));
 }
 </script>
 <style scoped>

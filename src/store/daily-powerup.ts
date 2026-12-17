@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { pointsApi, remoteApiEnabled } from "@/api/runtime";
-import { isAmbiguousOutcome } from "@/api/errors";
+import { commandSettlesFrom } from "@/api/errors";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { createAccountRowCommit } from "./account-scoped-storage";
 import { normalizeAccountKey } from "./account-cloud";
@@ -25,7 +25,7 @@ export type StreakPowerUpId =
 
 export type PowerUpClaimResult =
   | { outcome: "activated"; powerUpId: number; powerUpCode: string }
-  | { outcome: "unknown"; powerUpId: number; idempotencyKey: string }
+  | { outcome: "unknown"; powerUpId: number; idempotencyKey: string; cause: unknown }
   | { outcome: "failed" };
 
 interface DailyPowerUpData {
@@ -142,14 +142,14 @@ export const useDailyPowerUp = defineStore("dailyPowerUp", () => {
       return { outcome: "activated", powerUpId: receipt.powerUpId, powerUpCode: receipt.powerUpCode };
     } catch (cause) {
       if (!remoteAccountEpoch.isCurrent(request)) return { outcome: "failed" };
-      if (isAmbiguousOutcome(cause)) {
+      if (commandSettlesFrom(cause) !== null) {
         // Keep the original idempotency key and pending-verification state until
         // readback reconciles whether the server committed the activation.
         pendingVerification.value = {
           ...pendingVerification.value,
           [id]: { powerUpId, idempotencyKey },
         };
-        return { outcome: "unknown", powerUpId, idempotencyKey };
+        return { outcome: "unknown", powerUpId, idempotencyKey, cause };
       }
       if (pendingVerification.value[id]) {
         const next = { ...pendingVerification.value };
