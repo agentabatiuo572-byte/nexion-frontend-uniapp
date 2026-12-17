@@ -5474,7 +5474,6 @@ export const uz: Messages = {
     checkInBase: "Belgilanish · asosiy mukofot {n}\u00A0UVT",
     daysToReward: "{reward} olish uchun yana {n} {unit} belgilaning",
     noNextMilestone: "Keyingi ketma-ketlik mukofoti yoʻq.",
-    ledgerScope: "Jami summaga tushgan barcha UVT mukofotlari kiradi. Komissiyani qoplash sarfi qaytarilganlar ayirilgan holda koʻrsatiladi.",
     pageTitle: "Kunlik belgilanish",
     loading: "Belgilanish holati yuklanmoqda…",
     activeStreak: "Ketma-ketlik",

@@ -5474,7 +5474,6 @@ export const fil: Messages = {
     checkInBase: "Check-in · base na reward {n}\u00A0UVT",
     daysToReward: "{n} {unit} pang check-in para ma-claim ang {reward}",
     noNextMilestone: "Wala nang susunod na streak reward tier.",
-    ledgerScope: "Kasama sa kabuuan ang lahat ng naidagdag na reward na UVT. Bawas na ang refund sa pambawas sa fee.",
     pageTitle: "Check-in araw-araw",
     loading: "Nilo-load ang pinakabagong status ng check-in…",
     activeStreak: "Aktibong streak",

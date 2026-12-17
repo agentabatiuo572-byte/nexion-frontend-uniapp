@@ -5474,7 +5474,6 @@ export const kk: Messages = {
     checkInBase: "Белгі қою · негізгі сыйақы {n}\u00A0UVT",
     daysToReward: "{reward} алу үшін тағы {n} {unit} белгі қойыңыз",
     noNextMilestone: "Келесі серия сыйақысы жоқ.",
-    ledgerScope: "Жиынтыққа түскен барлық UVT сыйақысы кіреді. Комиссияға жұмсалған сомадан қайтарым шегерілді.",
     pageTitle: "Күнделікті белгі",
     loading: "Белгі күйі жүктелуде…",
     activeStreak: "Белсенді серия",

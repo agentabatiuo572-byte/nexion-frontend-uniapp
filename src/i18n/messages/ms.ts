@@ -5474,7 +5474,6 @@ export const ms: Messages = {
     checkInBase: "Daftar masuk · ganjaran asas {n}\u00A0UVT",
     daysToReward: "Daftar masuk {n} {unit} lagi untuk tuntut {reward}",
     noNextMilestone: "Tiada peringkat ganjaran rentetan seterusnya.",
-    ledgerScope: "Jumlah termasuk semua ganjaran UVT yang dikreditkan. Tolakan caj bersih selepas bayaran balik.",
     pageTitle: "Daftar masuk harian",
     loading: "Memuatkan status daftar masuk terkini…",
     activeStreak: "Rentetan aktif",
