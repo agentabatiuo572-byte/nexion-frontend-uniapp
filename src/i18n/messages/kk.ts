@@ -3370,6 +3370,7 @@ export const kk: Messages = {
   },
   ui: {
     refreshFailed: "Жаңарту сәтсіз аяқталды. Кейінірек қайталап көріңіз.",
+    resultChecking: "Нәтиже расталуда. Расталған соң өзі жаңарады.",
     loadMoreFailed: "Тағы жүктелмеді. Кейінірек қайталап көріңіз.",
     loading: "Жүктелуде…",
     networkDisconnected: "Желі байланысы үзілді.",

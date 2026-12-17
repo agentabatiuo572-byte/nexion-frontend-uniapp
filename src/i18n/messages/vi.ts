@@ -2917,6 +2917,7 @@ autoDetect: "tự động nhận diện sắp ra mắt",
 },
   ui: {
     refreshFailed: "Không thể làm mới. Vui lòng thử lại sau.",
+    resultChecking: "Đang xác nhận kết quả, sẽ tự cập nhật sau khi xác nhận.",
     loadMoreFailed: "Không thể tải thêm. Vui lòng thử lại sau.",
     loading: "Đang tải…",
     networkDisconnected: "Đã mất kết nối mạng.",

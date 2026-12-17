@@ -2939,6 +2939,7 @@ autoDetect: "自动识别即将推出",
 },
   ui: {
     refreshFailed: "刷新失败，请稍后再试",
+    resultChecking: "结果确认中，确认后自动更新",
     loadMoreFailed: "加载更多失败，请稍后再试",
     loading: "加载中…",
     networkDisconnected: "网络已断开",

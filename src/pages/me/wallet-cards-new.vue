@@ -118,6 +118,7 @@ import HostedCardField from "@/components/me/hosted-card-field.vue";
 import { useQuest } from "@/store/quest";
 import { postMoneyBillsOnce, type ReceiptDraft } from "@/lib/money-receipt";
 import { paymentMethodApi, remoteApiEnabled, developmentPaymentEnabled } from "@/api/runtime";
+import { isSettledRejection } from "@/api/errors";
 import { useApp } from "@/store/app";
 import { subscribeRuntimeRevision } from "@/api/order-api";
 
@@ -239,9 +240,18 @@ async function handleBind() {
       const readBack = cardsStore.cards.find((item) => item.tokenId === bound.tokenId
         && item.brand === bound.brand && item.last4 === bound.last4);
       if (bound.status !== "BOUND" || readBack?.status !== "BOUND") throw new Error("CARD_BIND_READBACK_MISMATCH");
-    } catch {
-      isBinding.value = false;
-      toast.error(t.value.cards.bindFailed);
+    } catch (cause) {
+      if (isSettledRejection(cause)) {
+        isBinding.value = false;
+        toast.error(t.value.cards.bindFailed);
+        return;
+      }
+      // The card may already be bound: a second submit would carry a new key, so go to the card list, which reads the result.
+      toast.info(t.value.ui.resultChecking);
+      navReplace({
+        url: returnTo.value,
+        fail: () => { isBinding.value = false; navBack(returnTo.value); },
+      });
       return;
     }
     toast.success(fmt(t.value.cards.bindToast, { brand: brandLabel(card.brand), last4: card.last4 }));

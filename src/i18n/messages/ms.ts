@@ -3370,6 +3370,7 @@ export const ms: Messages = {
   },
   ui: {
     refreshFailed: "Gagal memuat semula. Sila cuba lagi nanti.",
+    resultChecking: "Keputusan sedang disahkan. Dikemas kini automatik selepas disahkan.",
     loadMoreFailed: "Gagal memuatkan lebih banyak. Sila cuba lagi nanti.",
     loading: "Memuatkan…",
     networkDisconnected: "Sambungan rangkaian terputus.",

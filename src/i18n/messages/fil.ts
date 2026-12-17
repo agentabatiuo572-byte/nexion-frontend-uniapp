@@ -3370,6 +3370,7 @@ export const fil: Messages = {
   },
   ui: {
     refreshFailed: "Hindi ma-refresh. Subukan ulit mamaya.",
+    resultChecking: "Kinukumpirma ang resulta. Kusang mag-a-update kapag nakumpirma.",
     loadMoreFailed: "Hindi ma-load ang iba pa. Subukan ulit mamaya.",
     loading: "Naglo-load…",
     networkDisconnected: "Nawala ang koneksyon sa network.",

@@ -56,6 +56,8 @@ export const useDailyPowerUp = defineStore("dailyPowerUp", () => {
   const claimedAt = ref<Record<string, number>>({});
   const remotePowerUpIds = ref<Record<string, number>>({});
   const pendingVerification = ref<Record<string, { powerUpId: number; idempotencyKey: string }>>({});
+  // The badge whose activation is on its way; kept here so leaving the check-in page and coming back still shows it.
+  const claimingId = ref<StreakPowerUpId | null>(null);
   let boundKey = "default";
   const remoteAccountEpoch = createRemoteAccountEpoch(boundKey);
 
@@ -175,6 +177,7 @@ export const useDailyPowerUp = defineStore("dailyPowerUp", () => {
   function bindAccount(rawAccountKey: string) {
     boundKey = normalizeAccountKey(rawAccountKey);
     remoteAccountEpoch.bind(boundKey);
+    claimingId.value = null;
     if (remoteApiEnabled) {
       clearRemoteFacts();
       return;
@@ -215,5 +218,5 @@ export const useDailyPowerUp = defineStore("dailyPowerUp", () => {
     return !!pendingVerification.value[id];
   }
 
-  return { claimed, claimedAt, pendingVerification, isPendingVerification, reconcileRemotePowerUps, claim, claimRemote, hasClaimed, reset, bindAccount, refreshRemote };
+  return { claimed, claimedAt, claimingId, pendingVerification, isPendingVerification, reconcileRemotePowerUps, claim, claimRemote, hasClaimed, reset, bindAccount, refreshRemote };
 });

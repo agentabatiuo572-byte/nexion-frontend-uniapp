@@ -328,6 +328,7 @@ async function handleJoin(ev: EnrichedEvent) {
       refresh: () => loadRemoteEvents(),
       onSuccess: () => toast.success(t.value.events.toast.joinedTitle.replace("{name}", ev.title), t.value.events.toast.joinedBody),
       onFailure: () => toast.error(t.value.events.toast.joinFailed),
+      onUnknown: () => toast.info(t.value.ui.resultChecking),
       });
       return;
     }
@@ -360,6 +361,7 @@ async function handleClaim(ev: EnrichedEvent) {
       refresh: () => loadRemoteEvents(),
       onSuccess: () => toast.success(t.value.events.claimedReward.replace("{reward}", ev.reward), ev.title),
       onFailure: () => toast.error(t.value.events.toast.claimFailed),
+      onUnknown: () => toast.info(t.value.ui.resultChecking),
       });
       return;
     }

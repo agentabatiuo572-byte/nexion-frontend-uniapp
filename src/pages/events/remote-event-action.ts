@@ -1,13 +1,16 @@
+import type { CommandOutcome } from "@/api/errors";
 import type { createRemotePageCommandFence } from "@/lib/remote-page-command-fence";
 
 type RemoteEventCommandFence = ReturnType<typeof createRemotePageCommandFence>;
 
 export interface RemoteEventActionOptions {
   fence: RemoteEventCommandFence;
-  command(): Promise<boolean>;
+  command(): Promise<CommandOutcome>;
   refresh(): Promise<void> | void;
   onSuccess(): void;
   onFailure(): void;
+  /** No answer yet: the list's own read recovery shows the result. */
+  onUnknown(): void;
 }
 
 /** Applies a remote event mutation without surfacing another account's result. */
@@ -17,18 +20,18 @@ export async function runRemoteEventAction({
   refresh,
   onSuccess,
   onFailure,
+  onUnknown,
 }: RemoteEventActionOptions): Promise<void> {
   const scope = fence.capture();
   if (!fence.isCurrent(scope)) return;
 
-  const succeeded = await command();
+  const outcome = await command();
   if (!fence.isCurrent(scope)) return;
-  if (!succeeded) {
+  if (outcome === "refused") {
     onFailure();
     return;
   }
 
-  if (!fence.isCurrent(scope)) return;
-  onSuccess();
-  try { await refresh(); } catch { /* The command receipt remains successful; refresh owns its recovery UI. */ }
+  if (outcome === "done") onSuccess(); else onUnknown();
+  try { await refresh(); } catch { /* The result told above stands; refresh owns its recovery UI. */ }
 }

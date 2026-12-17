@@ -3370,6 +3370,7 @@ export const uz: Messages = {
   },
   ui: {
     refreshFailed: "Yangilab boʻlmadi. Keyinroq qayta urinib koʻring.",
+    resultChecking: "Natija tasdiqlanmoqda. Tasdiqlangach, oʻzi yangilanadi.",
     loadMoreFailed: "Yana yuklab boʻlmadi. Keyinroq qayta urinib koʻring.",
     loading: "Yuklanmoqda…",
     networkDisconnected: "Tarmoq aloqasi uzildi.",

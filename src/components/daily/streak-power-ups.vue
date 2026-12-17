@@ -143,8 +143,8 @@
         </view>
 
         <view class="spu-solo-edge" aria-hidden="true">
-          <view class="spu-edge spu-edge--solo">
-            <view v-viz-inview class="spu-lit nx-viz-grow" :style="{ width: railState.litWidth }" />
+          <view v-viz-inview class="spu-edge spu-edge--solo">
+            <view class="spu-lit nx-viz-grow" :style="{ width: railState.litWidth }" />
             <view class="spu-nd" :class="{ 'spu-nd--hit': streak >= soloItem.p.threshold, 'spu-nd--igniting': ignitingId === soloItem.p.id }" :style="{ left: railState.nodes[0] }" />
             <view class="spu-me" :class="{ 'spu-me--zero': streak === 0 }" :style="{ left: railState.markerLeft }">
               <svg class="spu-me__ic" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path :d="FLAME_PATH" /></svg>
@@ -155,7 +155,7 @@
       </view>
 
       <!-- Multi-tier layout (2–3 fit width, 4+ scroll horizontally) -->
-      <view v-else class="spu-shelfbox" :class="{ 'spu-shelfbox--scroll': layout.isScroll }">
+      <scroll-view v-else class="spu-shelfscroll" :scroll-x="layout.isScroll" :scroll-into-view="shelfAnchor" :show-scrollbar="false">
         <view
           class="spu-shelf"
           :class="{ 'spu-shelf--duo': layout.duo, 'spu-shelf--allon': layout.allOn, 'spu-shelf--scroll': layout.isScroll }"
@@ -163,6 +163,7 @@
         >
           <view
             v-for="item in tierItems"
+            :id="`spu-col-${item.p.id}`"
             :key="item.p.id"
             class="spu-col"
             :class="item.colClass"
@@ -258,8 +259,8 @@
             </view>
           </view>
 
-          <view class="spu-edge" aria-hidden="true">
-            <view v-viz-inview class="spu-lit nx-viz-grow" :style="{ width: railState.litWidth }" />
+          <view v-viz-inview class="spu-edge" aria-hidden="true">
+            <view class="spu-lit nx-viz-grow" :style="{ width: railState.litWidth }" />
             <view
               v-for="(item, j) in tierItems"
               :key="`nd-${item.p.id}`"
@@ -273,7 +274,7 @@
             </view>
           </view>
         </view>
-      </view>
+      </scroll-view>
 
       <!-- Bottom explanation lines -->
       <view v-if="infoLines.length > 0" class="spu-lines">
@@ -294,8 +295,8 @@
 <script setup lang="ts">
 import { genesisShowcaseRouteUnavailable, isStakingVisibilityRoute, navTo } from "@/lib/route";
 import NxTag from "@/components/ui/nx-tag.vue";
-import { computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
-import { onHide } from "@dcloudio/uni-app";
+import { computed, nextTick, onUnmounted, ref, watch, type CSSProperties } from "vue";
+import { onHide, onShow } from "@dcloudio/uni-app";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
@@ -338,18 +339,24 @@ const w = computed(() => t.value.daily.powerUps as unknown as Record<string, str
 const faucet = useNexFaucet();
 const config = useConfig();
 const powerUp = useDailyPowerUp();
-// The perk waiting for its activation result, then the same perk while its badge lights up.
-const claimingId = ref<StreakPowerUpId | null>(null);
+// The perk waiting for its activation result (in the store, so it outlives this page; a result that never came back
+// keeps it waiting until a read shows it), then the same perk while its badge lights up.
+const claimingId = computed(() => powerUp.claimingId
+  ?? powerUps.value.find((p) => faucet.unresolvedCommands.some((command) => command.kind === "powerUp" && command.id === p.remoteId))?.id
+  ?? null);
 const ignitingId = ref<StreakPowerUpId | null>(null);
 // Length of the badge-lighting animation; the toast and the jump wait for it.
 const IGNITE_MS = 1600;
 let pageVisit = 0;
+let shown = true;
 function leavePage() {
+  shown = false;
   pageVisit += 1;
   // A badge that is lighting up is already confirmed, so its lock goes with the animation.
-  if (ignitingId.value !== null) claimingId.value = null;
+  if (ignitingId.value !== null) powerUp.claimingId = null;
   ignitingId.value = null;
 }
+onShow(() => { shown = true; });
 onHide(leavePage);
 onUnmounted(leavePage);
 watch(() => faucet.remotePowerUps, (rows) => {
@@ -381,7 +388,9 @@ const powerUps = computed<PowerUp[]>(() => (remoteApiEnabled
       serverBusinessAvailable: item.businessAvailable,
     }))
   : localPowerUps.value).filter((item) => config.isEnabled("stakingVisible")
-    || (item.id !== "staking_boost" && !isStakingVisibilityRoute(canonicalPowerUpTarget(item.href) ?? item.href))));
+    || (item.id !== "staking_boost" && !isStakingVisibilityRoute(canonicalPowerUpTarget(item.href) ?? item.href)))
+  // The progress rail runs left to right by days, whatever order the console lists the tiers in.
+  .sort((a, b) => a.threshold - b.threshold));
 
 const streak = computed(() => faucet.signInStreak);
 
@@ -457,7 +466,7 @@ async function handleClaim(p: PowerUp) {
   if (!isBusinessReady(p) || claimingId.value || isClaimed(p.id)) return;
   const accountScope = captureAccountScope();
   const visit = pageVisit;
-  claimingId.value = p.id;
+  powerUp.claimingId = p.id;
   try {
     let readback: Promise<boolean> | undefined;
     if (remoteApiEnabled) {
@@ -470,12 +479,13 @@ async function handleClaim(p: PowerUp) {
         readback = faucet.refreshRemote();
       } else {
         // Unknown receipt: keep the original idempotency key and pending-verification
-        // state, then read back faucet to reconcile (or let the daily page's read
-        // auto-recovery reconcile if readback fails).
-        const confirmed = result.outcome === "unknown" && await faucet.refreshRemote() && isClaimed(p.id);
+        // state, then read back; if that fails too, the page's read recovery settles it.
+        const outcome = result.outcome === "unknown"
+          ? await faucet.readBackCommand({ kind: "powerUp", id: result.powerUpId }) : "refused";
         if (visit !== pageVisit || !isCurrentAccountScope(accountScope)) return;
-        if (!confirmed) {
-          toast.error(w.value.activateFailed);
+        if (outcome !== "done") {
+          if (outcome === "unknown") toast.info(t.value.ui.resultChecking);
+          else toast.error(w.value.activateFailed);
           return;
         }
       }
@@ -495,10 +505,20 @@ async function handleClaim(p: PowerUp) {
     if (target) navTo(target);
   } finally {
     // Only this activation's own marks: after leaving and coming back another one may be running.
-    if (claimingId.value === p.id) claimingId.value = null;
+    if (isCurrentAccountScope(accountScope) && powerUp.claimingId === p.id) powerUp.claimingId = null;
     if (ignitingId.value === p.id) ignitingId.value = null;
   }
 }
+// A later read showed the result: tell it once, without the animation or the jump.
+watch(() => faucet.settledCommands, (settled) => {
+  if (!shown) return;
+  for (const { command, done } of settled) {
+    if (command.kind !== "powerUp") continue;
+    const p = powerUps.value.find((item) => item.remoteId === command.id);
+    if (done && p) toast.success(fmt(w.value.toastTitle, { name: p.labelText }));
+    else if (!done) toast.error(w.value.activateFailed);
+  }
+});
 
 // Icon and artwork kind follow the server code: team / streak badge / check-in boost / Genesis; anything else is generic.
 function perkKind(p: PowerUp): StreakBadgeKind {
@@ -675,6 +695,13 @@ const shelfStyle = computed<CSSProperties>(() => {
   }
   return style;
 });
+
+// A tier that can be activated past the third column starts off screen: bring it in, its left neighbour first.
+const shelfAnchor = ref("");
+watch(() => {
+  const live = layout.value.entries.findIndex((e) => isLiveState(e.st));
+  return live > 2 ? layout.value.entries[live - 1].p.id : "";
+}, (id) => { if (id) void nextTick(() => { shelfAnchor.value = `spu-col-${id}`; }); }, { immediate: true });
 
 const tierItems = computed(() => {
   const { entries, firstLive, firstLocked, allOn, duo, focusId, crownId } = layout.value;
@@ -920,14 +947,14 @@ function statusAriaLabel(p: PowerUp, statusText: string): string {
   padding-block: 64px 2px;
   overflow: hidden;
 }
-.spu-shelfbox--scroll {
-  overflow-x: auto;
-  overflow-y: hidden;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
+/* The tiers may scroll sideways; the headroom for the rays sits inside, since the scroller clips at its own edge. */
+.spu-shelfscroll {
+  position: relative;
+  z-index: 1;
+  margin-block: -64px -2px;
 }
-.spu-shelfbox--scroll::-webkit-scrollbar {
-  display: none;
+.spu-shelfscroll .spu-shelf {
+  margin-block: 64px 2px;
 }
 
 .spu-shelf {
@@ -941,6 +968,8 @@ function statusAriaLabel(p: PowerUp, statusText: string): string {
   padding-inline-start: 6px;
   padding-inline-end: var(--v5-space-6);
   box-sizing: border-box;
+  /* The last badge's rays must not lengthen the scroll. */
+  overflow-x: clip;
 }
 .spu-shelf--placeholder {
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1146,6 +1175,10 @@ function statusAriaLabel(p: PowerUp, statusText: string): string {
 }
 .spu-edge--solo {
   top: 10px;
+}
+/* The rail is the mark watched for coming into view: its lit part starts at zero width, off screen when the shelf opens scrolled. */
+.spu-edge[data-viz-wait] > .spu-lit {
+  animation-play-state: paused;
 }
 .spu-lit {
   position: absolute;
