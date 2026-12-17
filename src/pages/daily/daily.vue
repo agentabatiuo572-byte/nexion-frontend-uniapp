@@ -77,9 +77,8 @@
         <view class="dly-sv dly-sv--br">
           <view class="dly-stk" aria-hidden="true"><view class="dly-stk__a" /><view class="dly-stk__b"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg></view><text class="dly-stk__n">×{{ dailyFactsVisible ? faucet.streakSavers : '—' }}</text></view>
           <view class="dly-svt"><text class="dly-svt__h">{{ t.daily.saver.label }}</text><text>{{ saverHeadlineText }}</text><text>{{ dailyFactsVisible ? saverCountText : '—' }}</text></view>
-          <view class="dly-svb-hit" role="button" tabindex="0" :aria-busy="saverSubmitting ? 'true' : 'false'" :aria-disabled="!streakBroken || remoteRefreshing || saverSubmitting || saverUnresolved ? 'true' : 'false'" @click="handleUseSaver" @keydown.enter.prevent="handleUseSaver" @keydown.space.prevent="handleUseSaver">
-            <view class="dly-svb nx-frosted-button dly-svb--on" :class="{ 'dly-svb--off': remoteRefreshing || saverSubmitting || saverUnresolved }"><text v-if="saverUnresolved" role="status">{{ t.topupFlow.confirming }}</text><text v-else>{{ t.daily.saver.use }}</text></view>
-          </view>
+          <text v-if="faucet.unresolved.has('saver')" class="dly-svb dly-svb__st" role="status">{{ t.topupFlow.confirming }}</text>
+          <NxButton v-else class="dly-svb" variant="brand" size="small" :label="t.daily.saver.use" :busy="saverSubmitting" :disabled="!streakBroken || remoteRefreshing || !checkInStateConfirmed || checkInSubmitting" @click="handleUseSaver" />
         </view>
       </view>
 
@@ -113,7 +112,7 @@
                 </view>
                 <view class="dly-tk__pf" />
                 <view class="dly-tk__sb">
-                  <text v-if="unresolvedMilestones.has(m.day)" class="dly-tk__st" role="status">{{ t.topupFlow.confirming }}</text>
+                  <text v-if="faucet.unresolved.has(`milestone:${m.day}`)" class="dly-tk__st" role="status">{{ t.topupFlow.confirming }}</text>
                   <NxButton v-else-if="isMilestoneUnlocked(m) && !isMilestoneClaimed(m)" variant="brand" size="small" :label="t.daily.milestones.claim" :busy="faucet.sending.has(`milestone:${m.day}`)" @click="handleClaimMilestone(m)" />
                   <view v-else class="dly-tk__st" role="button" tabindex="0" aria-disabled="true" @click="handleClaimMilestone(m)" @keydown.enter.prevent="handleClaimMilestone(m)" @keydown.space.prevent="handleClaimMilestone(m)">
                     <text v-if="isMilestoneClaimed(m)">{{ t.daily.milestones.claimed }}</text>
@@ -138,9 +137,7 @@
         <view class="dly-sv dly-card">
           <view class="dly-stk" aria-hidden="true"><view class="dly-stk__a" /><view class="dly-stk__b"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg></view><text class="dly-stk__n">×{{ dailyFactsVisible ? faucet.streakSavers : '—' }}</text></view>
           <view class="dly-svt"><text class="dly-svt__h">{{ t.daily.saver.label }}</text><text>{{ saverHeadlineText }}</text><text>{{ dailyFactsVisible ? saverCountText : '—' }}</text></view>
-          <view class="dly-svb-hit" role="button" tabindex="0" aria-disabled="true" @click="handleUseSaver" @keydown.enter.prevent="handleUseSaver" @keydown.space.prevent="handleUseSaver">
-            <view class="dly-svb nx-frosted-button dly-svb--off"><text>{{ t.daily.saver.use }}</text></view>
-          </view>
+          <NxButton class="dly-svb" variant="secondary" size="small" :label="t.daily.saver.use" disabled />
         </view>
       </view>
 
@@ -242,8 +239,8 @@
           <view class="nx-tray-status"><text>{{ t.daily.checkInUnavailable }}</text></view>
         </template>
         <!-- State not confirmed yet: one short status capsule while the read recovers on its own (04 §4.0 状态胶囊, 03 §3.5.2). -->
-        <view v-else-if="!checkInStateConfirmed" class="nx-tray-status" role="status"><text>{{ t.daily.checkInUnconfirmed }}</text></view>
-        <view v-else class="dly-cta active:opacity-90" role="button" tabindex="0" :aria-busy="checkInSubmitting ? 'true' : 'false'" :aria-disabled="lastSignedToday || remoteRefreshing || checkInSubmitting || !checkInStateConfirmed ? 'true' : 'false'" @click="handleCheckIn" @keydown.enter.prevent="handleCheckIn" @keydown.space.prevent="handleCheckIn">
+        <view v-else-if="!checkInStateConfirmed && !checkInSubmitting" class="nx-tray-status" role="status"><text>{{ t.daily.checkInUnconfirmed }}</text></view>
+        <view v-else class="dly-cta active:opacity-90" role="button" tabindex="0" :aria-busy="checkInSubmitting ? 'true' : 'false'" :aria-disabled="lastSignedToday || remoteRefreshing || checkInSubmitting || saverSubmitting || !checkInStateConfirmed ? 'true' : 'false'" @click="handleCheckIn" @keydown.enter.prevent="handleCheckIn" @keydown.space.prevent="handleCheckIn">
           <view class="dly-cta__sheen" aria-hidden="true" />
           <view v-if="checkInSubmitting" class="dly-cta__spin" aria-hidden="true" />
           <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" /></svg>
@@ -276,9 +273,7 @@ import { useLocaleStore } from "@/store/locale";
 import { dateLocale, fmt } from "@/i18n/format";
 import { formatTrialDateTime } from "@/lib/trial-date";
 import { useNexFaucet } from "@/store/nex-faucet";
-import type { DailyMilestoneClaimResult } from "@/api/points-api";
 import { coverageRefusalText } from "@/lib/coverage-refusal";
-import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { useApp } from "@/store/app";
 import { useBills } from "@/store/bills";
 import { resolveWalletBillMemo } from "@/lib/wallet-bill-display";
@@ -344,7 +339,6 @@ const remoteSessionReady = computed(() => accountSessionReady({
   sessionUserId: sessionVault.read()?.user.userId ?? null,
 }));
 let pageActive = true;
-let pageVisit = 0;
 let readCoalescer = createScopedReadCoalescer();
 let dailyPageScope: string | null = null;
 const bills = useBills();
@@ -401,10 +395,10 @@ const remoteInitialLoading = ref(remoteApiEnabled);
 //   · remoteSessionReady  —— 冷会话/未恢复:refreshDaily 会提前 return,连错误条都不会置,
 //     这正是「重新同步后仍无法确认状态」那条路径,必须一起 fail-closed。
 // 冷会话围栏复用 lib/binary-session-ready,不另造第二套。
-//   · unresolvedCommands  —— 签到已发出、结果还没回来,读到「还没签」不代表没签上。
+//   · faucet.unresolved   —— 签到已发出、结果还没回来,读到「还没签」不代表没签上;补签的结果没回来时也不能签,先签会把连胜重置。
 const checkInStateConfirmed = computed(() => !remoteApiEnabled
   || (remoteSessionReady.value && faucet.remoteReadState === 'ready' && !remoteRefreshError.value
-    && !faucet.unresolvedCommands.some(({ command }) => command.kind === "checkIn")));
+    && !faucet.unresolved.has("checkIn") && !faucet.unresolved.has("saver")));
 const checkInUnavailableText = computed(() => faucet.remoteReadDenial
   ? geoPolicyUserMessage(faucet.remoteReadDenial, t.value.geoPolicy) || t.value.rewards.readDenied
   : t.value.daily.checkInUnconfirmed);
@@ -412,10 +406,7 @@ let dailyRefreshRequest = 0;
 useAutoRecovery({ failed: () => remoteApiEnabled && bills.summaryStatus === "error" && !bills.summaryDenied, retry: () => refreshLedger(true), retryNotBefore: bills.summaryRetryNotBefore });
 useAutoRecovery({ failed: () => remoteApiEnabled && !useSlotActionSheet().open && app.remoteFleetStatus === "error", retry: () => refreshBalance(false) });
 // Also reads on while a command's result is unknown, until a read shows it (03 §3.5.2).
-const hasUnresolvedCommand = computed(() => faucet.unresolvedCommands.length > 0);
-const saverUnresolved = computed(() => faucet.unresolvedCommands.some(({ command }) => command.kind === "saver"));
-const unresolvedMilestones = computed(() => new Set(faucet.unresolvedCommands
-  .flatMap(({ command }) => command.kind === "milestone" ? [command.day] : [])));
+const hasUnresolvedCommand = computed(() => faucet.unresolved.size > 0);
 useAutoRecovery({
   failed: () => remoteApiEnabled && !remoteRefreshing.value
     && (faucet.remoteReadState === "error" && faucet.remoteReadRetryable || hasUnresolvedCommand.value),
@@ -425,6 +416,8 @@ useAutoRecovery({
   retryNotBefore: faucet.retryNotBefore,
   repeatMs: 30_000,
   repeatWhile: () => hasUnresolvedCommand.value,
+  // A pull that read fine has not failed because a result is still on its way.
+  quiet: () => faucet.remoteReadState !== "error",
 });
 async function refreshDaily(allowDenied = false) {
   if (!remoteApiEnabled || !remoteSessionReady.value || !pageActive || remoteRefreshing.value) return;
@@ -471,7 +464,7 @@ watch(remoteSessionReady, () => readDailyPage(), { immediate: true, flush: 'post
 watch(() => locale.code, () => { void nextTick(readDailyPage); });
 // Catalog preparation publishes before the remaining account-scoped stores bind.
 const unsubscribeDailyRuntime = subscribeRuntimeRevision(() => { void nextTick(readDailyPage); });
-onHide(() => { pageActive = false; pageVisit += 1; });
+onHide(() => { pageActive = false; });
 onShow(() => { pageActive = true; readDailyPage(true); });
 onUnmounted(() => { pageActive = false; dailyRefreshRequest += 1; unsubscribeDailyRuntime(); });
 
@@ -630,7 +623,7 @@ function signInRef(ts: number): string {
 }
 
 
-async function handleCheckIn() {
+function handleCheckIn() {
   if (!pageActive || !dailyFactsReady.value) return;
   // 写闸:账号今日签到状态**本次已确认**才允许发写请求(见 checkInStateConfirmed)。
   // 只靠 aria-disabled 不够——键盘合成 click、程序化调用都会绕过属性闸。
@@ -638,25 +631,8 @@ async function handleCheckIn() {
     toast.error(t.value.daily.checkInFailed);
     return;
   }
-  if (lastSignedToday.value || remoteRefreshing.value || checkInSubmitting.value) return;
-  if (remoteApiEnabled) {
-    const walletAccountKey = app.accountKey;
-    const walletAccountEpoch = app.accountBindingEpoch;
-    const submittingVisit = pageVisit;
-    const streakBefore = streak.value;
-    const remote = await faucet.checkInRemote();
-    if (!pageActive || pageVisit !== submittingVisit || app.accountKey !== walletAccountKey || app.accountBindingEpoch !== walletAccountEpoch) return;
-    if (remote.readBack === "unknown") return; // the status capsule says it until a read shows the result
-    if (!remote.ok) {
-      tellCommand({ kind: "checkIn" }, remote.readBack === "done", coverageRefusalText(remote.reason, t.value.binary.blockReasons));
-      return;
-    }
-    // The rising reward replaces the success toast (07 签到成功奖励).
-    playCheckInSuccess(streakBefore, remote.gained, remote.multiplier, dailyCheckInSuccessCopy(remote, t.value.daily).body);
-    void refreshLedger(true);
-    void refreshBalance(false);
-    return;
-  }
+  if (lastSignedToday.value || remoteRefreshing.value || checkInSubmitting.value || saverSubmitting.value) return;
+  if (remoteApiEnabled) { void faucet.checkInRemote(); return; }
   const streakBefore = streak.value;
   const r = faucet.signIn();
   if (!r.ok) {
@@ -693,34 +669,35 @@ async function handleCheckIn() {
   playCheckInSuccess(streakBefore, r.gained, r.multiplier, dailyCheckInSuccessCopy(r, t.value.daily).body);
 }
 
-/** One message for the result of a command, whether it came back at once or a later read showed it. */
-function tellCommand(command: { kind: "checkIn" } | { kind: "saver" } | { kind: "milestone"; day: number; reward?: DailyMilestoneClaimResult }, done: boolean, reason?: string) {
+/** Each result once, from the receipt or from the read that showed it, also when it came while another page was open.
+ *  The badge shelf tells its own. */
+function tellSettled() {
+  const settled = pageActive ? faucet.takeSettled(({ kind }) => kind === "checkIn" || kind === "saver" || kind === "milestone") : undefined;
+  if (!settled) return;
+  const { command, done, checkIn, reward } = settled;
+  const refusal = coverageRefusalText(settled.reason, t.value.binary.blockReasons);
   if (command.kind === "checkIn") {
-    if (!done) { toast.error(reason ?? t.value.daily.checkInFailed); return; }
-    toast.success(t.value.daily.checkedInShort, fmt(t.value.daily.streakSummary, { n: streak.value }));
+    if (!done) { toast.error(refusal ?? t.value.daily.checkInFailed); return; }
+    // The rising reward replaces the success toast (07 签到成功奖励); only the receipt has its amount.
+    if (checkIn) playCheckInSuccess(checkIn.streakBefore, checkIn.gained, checkIn.multiplier, dailyCheckInSuccessCopy(checkIn, t.value.daily).body);
+    else toast.success(t.value.daily.checkedInShort, fmt(t.value.daily.streakSummary, { n: streak.value }));
     void refreshLedger(true);
     void refreshBalance(false);
   } else if (command.kind === "saver") {
     if (done) toast.success(t.value.daily.saver.restored, "");
     else toast.error(t.value.daily.saver.useFailed);
-  } else {
-    if (!done) { toast.error(reason ?? t.value.daily.milestones.claimFailed); return; }
-    // The amount only from the receipt: the list shows the current setting, which may have changed since.
+  } else if (command.kind === "milestone") {
+    if (!done) { toast.error(refusal ?? t.value.daily.milestones.claimFailed); return; }
     const claimedDay = fmt(t.value.daily.milestones.claimedDay, { n: command.day });
-    if (command.reward) toast.success(dailyMilestoneRewardText(command.reward, milestoneRewardLabels.value), claimedDay);
+    if (reward) toast.success(dailyMilestoneRewardText(reward, milestoneRewardLabels.value, "full"), claimedDay);
     else toast.success(claimedDay);
     void refreshLedger(true);
   }
 }
-/** Results a later read showed, also the ones that settled while another page was open. The badge shelf tells its own. */
-function tellSettled() {
-  if (!pageActive) return;
-  for (const { command, done } of faucet.takeSettled((item) => item.kind !== "powerUp")) if (command.kind !== "powerUp") tellCommand(command, done);
-}
 watch(() => faucet.settledCommands, tellSettled);
 onShow(tellSettled);
 
-async function handleClaimMilestone(m: Milestone) {
+function handleClaimMilestone(m: Milestone) {
   if (!dailyFactsReady.value) return;
   if (isMilestoneClaimed(m)) {
     toast.info(t.value.daily.milestones.claimedToast, "");
@@ -730,14 +707,7 @@ async function handleClaimMilestone(m: Milestone) {
     toast.info(t.value.daily.milestones.lockedToast, "");
     return;
   }
-  if (remoteApiEnabled) {
-    if (faucet.sending.has(`milestone:${m.day}`)) return;
-    const accountScope = captureAccountScope();
-    const { outcome, reward, reason } = await faucet.claimMilestoneRemote(m.day);
-    if (outcome === "unknown" || !isCurrentAccountScope(accountScope)) return; // unknown: the ticket says it until a read shows the result
-    tellCommand({ kind: "milestone", day: m.day, reward }, outcome === "done", coverageRefusalText(reason, t.value.binary.blockReasons));
-    return;
-  }
+  if (remoteApiEnabled) { void faucet.claimMilestoneRemote(m.day); return; }
   const gainedNex = m.reward.type === "uvt" ? m.reward.amount : 0;
   const rewardDisplay = t.value.daily.milestones[m.rewardKey];
   // 🔴 必须先看 ok:上面两道预判读的是本页内存态,而里程碑领取是**一次性**的。
@@ -786,15 +756,10 @@ async function handleClaimMilestone(m: Milestone) {
   toast.success(rewardDisplay, fmt(t.value.daily.milestones.claimedDay, { n: m.day }));
 }
 
-async function handleUseSaver() {
+function handleUseSaver() {
   if (!dailyFactsReady.value) return;
-  if (!streakBroken.value || remoteRefreshing.value || saverSubmitting.value || saverUnresolved.value) return;
-  if (remoteApiEnabled) {
-    const accountScope = captureAccountScope();
-    const outcome = await faucet.useSaverRemote();
-    if (outcome !== "unknown" && isCurrentAccountScope(accountScope)) tellCommand({ kind: "saver" }, outcome === "done");
-    return;
-  }
+  if (!streakBroken.value || remoteRefreshing.value) return;
+  if (remoteApiEnabled) { void faucet.useSaverRemote(); return; }
   const r = faucet.useSaver();
   if (r.ok) {
     toast.success(t.value.daily.saver.restored, "");
@@ -853,7 +818,7 @@ const burstStyle = computed(() => {
   return { left: `${124 + RING_R * Math.cos(angle)}px`, top: `${124 + RING_R * Math.sin(angle)}px` };
 });
 
-const claimableCount = computed(() => milestones.value.filter(m => isMilestoneUnlocked(m) && !isMilestoneClaimed(m)).length);
+const claimableCount = computed(() => milestones.value.filter(m => isMilestoneUnlocked(m) && !isMilestoneClaimed(m) && !faucet.underWay.has(`milestone:${m.day}`)).length);
 const nextLockedDay = computed(() => milestones.value
   .filter(m => !isMilestoneUnlocked(m) && !isMilestoneClaimed(m))
   .reduce<number | null>((day, m) => day === null || m.day < day ? m.day : day, null));
@@ -1055,15 +1020,13 @@ watch(() => [app.accountKey, app.accountBindingEpoch], clearCheckInSuccess);
 .dly-stk__n { position: absolute; right: -4px; bottom: -2px; display: grid; place-items: center; min-width: 22px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 999px; background: var(--v5-ink); color: var(--v5-bg); font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-metric); }
 .dly-svt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font: 400 13px/18px var(--font-v5); color: var(--v5-ink-3); }
 .dly-svt__h { font: 500 15px/20px var(--font-v5); color: var(--v5-ink); }
-.dly-svb-hit { flex: none; display: flex; align-items: center; min-height: 44px; cursor: pointer; }
-.dly-svb { display: flex; align-items: center; height: 36px; padding: 0 14px; border-radius: 999px; font: 500 13px/18px var(--font-v5); white-space: nowrap; }
-.dly-svb--on { --ui-button-fill: color-mix(in srgb, var(--v5-brand-2) 18%, transparent); }
-.dly-svb--off { opacity: .5; }
+.dly-svb { flex: none; }
+.dly-svb__st { font: 400 12px/16px var(--font-v5); color: var(--v5-ink-3); }
 /* Narrow screens: the button moves to a second row under the text (illustration 54 + gap 14), so the copy keeps its width. */
 @media (max-width: 374px) {
   .dly-sv { flex-wrap: wrap; row-gap: 4px; }
   .dly-svt { flex: 1 1 calc(100% - 68px); }
-  .dly-svb-hit { margin-left: 68px; }
+  .dly-svb { margin-left: 68px; }
 }
 
 /* Leaderboard podium */

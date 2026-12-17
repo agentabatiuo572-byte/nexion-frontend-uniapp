@@ -1,10 +1,10 @@
 import { runPassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { defineStore } from "pinia";
-import { ref, shallowRef } from "vue";
+import { computed, ref, shallowRef } from "vue";
 import { pointsApi, remoteApiEnabled } from "@/api/runtime";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
-import type { CanonicalTopStreaker, CanonicalDailyMilestone, CanonicalDailyPowerUp, DailyMilestoneClaimResult } from "@/api/points-api";
+import type { CanonicalTopStreaker, CanonicalDailyMilestone, CanonicalDailyPowerUp, DailyMilestoneClaimResult, DailySnapshot } from "@/api/points-api";
 import { createAccountRowCommit } from "./account-scoped-storage";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import { captureRuntimeRevision, isCurrentRuntimeRevision } from "@/api/order-api";
@@ -32,12 +32,34 @@ import { coverageRefusal, type CoverageRefusal } from "@/lib/coverage-refusal";
 
 const ONE_DAY = 86400 * 1000;
 
-/** A check-in command and what its effect looks like in the next snapshot. */
+/** A check-in command, with what its effect in a later snapshot is compared with. */
 export type DailyCommand =
   | { kind: "checkIn"; date: string }
   | { kind: "milestone"; day: number }
-  | { kind: "saver"; lastSignedInAt: number }
+  | { kind: "earning"; id: string }
+  | { kind: "saver"; date: string; savers: number }
   | { kind: "powerUp"; id: number };
+
+/** The one result of a command, told by the page in front. `checkIn` and `reward` are what the server's receipt says was
+ *  paid; a result shown by a later read has neither (the snapshot carries the current setting). */
+export interface SettledCommand {
+  command: DailyCommand;
+  done: boolean;
+  reason?: CoverageRefusal;
+  checkIn?: { gained: number; streak: number; multiplier: number; streakBefore: number };
+  reward?: DailyMilestoneClaimResult;
+}
+
+function commandKey(command: DailyCommand): string {
+  switch (command.kind) {
+    case "milestone": return `milestone:${command.day}`;
+    case "earning": case "powerUp": return `${command.kind}:${command.id}`;
+    default: return command.kind;
+  }
+}
+
+/** One toast at a time (design system 3.5.1): the next result waits until the one before had its time on screen. */
+const TELL_GAP_MS = 3_000;
 
 export interface FaucetEvent {
   ts: number;
@@ -108,6 +130,7 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
   const longestStreak = ref(0);
   const streakSavers = ref(0);
   const claimedMilestones = ref<number[]>([]);
+  const claimedEarnings = ref<string[]>([]);
   const remoteMilestoneIds = ref<Record<number, number>>({});
   const remoteMilestones = ref<CanonicalDailyMilestone[]>([]);
   const remotePowerUps = ref<CanonicalDailyPowerUp[]>([]);
@@ -121,11 +144,16 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
   const remoteHasSnapshot = ref(false);
   const remoteReadRetryable = ref(false);
   const remoteReadDenial = shallowRef<unknown>();
-  // What is on its way to the server, shared by every page that offers it: "checkIn", "saver" or "milestone:7". A second tap sends nothing.
+  const remoteSnapshot = shallowRef<DailySnapshot | null>(null);
+  // Shared by every page that offers a command: the ones on their way to the server ("checkIn", "saver", "milestone:7"),
+  // and the ones sent whose result only a read can show.
   const sending = shallowRef<ReadonlySet<string>>(new Set());
-  // Commands still waiting for a read to show their result, and the settled ones nobody has told the user about yet.
   const unresolvedCommands = shallowRef<{ command: DailyCommand; settlesFrom: number }[]>([]);
-  const settledCommands = shallowRef<{ command: DailyCommand; done: boolean }[]>([]);
+  const unresolved = computed<ReadonlySet<string>>(() => new Set(unresolvedCommands.value.map(({ command }) => commandKey(command))));
+  const underWay = computed<ReadonlySet<string>>(() => new Set([...sending.value, ...unresolved.value]));
+  // Every result waits here until a page in front tells it; a result is never told by the code that sent the command.
+  const settledCommands = shallowRef<SettledCommand[]>([]);
+  let toldUntil = 0;
   let remoteRefreshGeneration = 0;
 
   let retryAt = 0;
@@ -144,6 +172,8 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
     longestStreak.value = 0;
     streakSavers.value = 0;
     claimedMilestones.value = [];
+    claimedEarnings.value = [];
+    remoteSnapshot.value = null;
     remoteMilestoneIds.value = {};
     remoteMilestones.value = [];
     remotePowerUps.value = [];
@@ -225,8 +255,12 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
       claimedMilestones.value = snapshot.dailyMilestones
         .filter((milestone) => milestone.status === "CLAIMED")
         .map((milestone) => milestone.milestoneDay);
+      claimedEarnings.value = snapshot.earningMilestones
+        .filter((milestone) => milestone.status === "FIRED")
+        .map((milestone) => milestone.milestoneId);
       remoteMilestoneIds.value = Object.fromEntries(snapshot.dailyMilestones
         .map((milestone) => [milestone.milestoneDay, milestone.milestoneId]));
+      remoteSnapshot.value = snapshot;
       remoteReadState.value = "ready";
       remoteHasSnapshot.value = true;
       remoteReadRetryable.value = false;
@@ -259,10 +293,18 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
   function commandShown(command: DailyCommand): boolean {
     switch (command.kind) {
       case "checkIn": return remoteCheckedInToday.value && remoteServerDate.value === command.date;
-      case "milestone": return remoteMilestones.value.some((item) => item.milestoneDay === command.day && item.status === "CLAIMED");
-      case "saver": return lastSignedInAt.value > command.lastSignedInAt;
+      case "milestone": return claimedMilestones.value.includes(command.day);
+      case "earning": return claimedEarnings.value.includes(command.id);
+      // A check-in moves the last date too, so only the day before and a used-up saver prove the restore.
+      case "saver": return lastSignedInAt.value === Date.parse(`${command.date}T00:00:00Z`) - ONE_DAY || streakSavers.value < command.savers;
       case "powerUp": return remotePowerUps.value.some((item) => item.powerUpId === command.id && item.status === "ACTIVATED");
     }
+  }
+
+  /** Yesterday's check-in: the week row shows it, and a word about "today" would be wrong. */
+  function outdated(command: DailyCommand): boolean {
+    return command.kind === "checkIn" && remoteNextResetAt.value > 0
+      && (command.date !== remoteServerDate.value || Date.now() >= remoteNextResetAt.value);
   }
 
   function settleCommands(readStartedAt: number) {
@@ -270,8 +312,7 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
     const settled = [...settledCommands.value];
     for (const pending of unresolvedCommands.value) {
       const { command, settlesFrom } = pending;
-      // Yesterday's check-in: the week row shows it, and a word about "today" would be wrong.
-      if (command.kind === "checkIn" && command.date !== remoteServerDate.value) continue;
+      if (outdated(command)) continue;
       const done = commandShown(command);
       if (done || readStartedAt >= settlesFrom) settled.push({ command, done });
       else open.push(pending);
@@ -280,116 +321,129 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
     settledCommands.value = settled;
   }
 
-  /** The settled commands a page can tell about, handed out once. */
-  function takeSettled(match: (command: DailyCommand) => boolean) {
-    const taken = settledCommands.value.filter(({ command }) => match(command));
-    if (taken.length) settledCommands.value = settledCommands.value.filter(({ command }) => !match(command));
-    return taken;
+  /** The next result a page in front can tell, handed out once. Taking it changes `settledCommands`, so the page's watch
+   *  asks again for the one after. */
+  function takeSettled(match: (command: DailyCommand) => boolean): SettledCommand | undefined {
+    const queue = settledCommands.value.filter(({ command }) => !outdated(command));
+    const next = queue.find(({ command }) => match(command));
+    const wait = toldUntil - Date.now();
+    // A check-in receipt is told by the rising reward, not by a toast, so it has nothing to wait for.
+    if (next && wait > 0 && !next.checkIn) {
+      setTimeout(() => { settledCommands.value = [...settledCommands.value]; }, wait);
+      return undefined;
+    }
+    if (next && !next.checkIn) toldUntil = Date.now() + TELL_GAP_MS;
+    if (next || queue.length < settledCommands.value.length) settledCommands.value = queue.filter((item) => item !== next);
+    return next;
   }
 
   /** After a failed command: read at once; what that cannot settle stays unresolved and the page's read recovery goes on. */
   async function readBackCommand(command: DailyCommand, cause: unknown, request = remoteAccountEpoch.snapshot()): Promise<CommandOutcome> {
     const settlesFrom = commandSettlesFrom(cause);
     if (settlesFrom === null) return "refused";
-    if (await refreshRemote(request)) {
-      if (commandShown(command)) return "done";
-      if (settlesFrom === 0) return "refused";
-    }
+    const read = await refreshRemote(request);
+    if (outdated(command)) return "unknown";
+    if (read && commandShown(command)) return "done";
+    if (read && settlesFrom === 0) return "refused";
     if (remoteAccountEpoch.isCurrent(request)) unresolvedCommands.value = [...unresolvedCommands.value, { command, settlesFrom }];
     return "unknown";
   }
 
-  async function send<T>(key: string, run: () => Promise<T>): Promise<T> {
+  function settle(request: RemoteAccountRequest, result: SettledCommand) {
+    if (remoteAccountEpoch.isCurrent(request)) settledCommands.value = [...settledCommands.value, result];
+  }
+  async function settleFailed(request: RemoteAccountRequest, command: DailyCommand, cause: unknown) {
+    const outcome = await readBackCommand(command, cause, request);
+    if (outcome !== "unknown") settle(request, { command, done: outcome === "done", reason: coverageRefusal(cause) });
+  }
+
+  /** A command already under way is not sent again, from whichever page. */
+  async function send(key: string, run: (request: RemoteAccountRequest) => Promise<void>): Promise<void> {
+    if (!remoteApiEnabled || underWay.value.has(key)) return;
     const request = remoteAccountEpoch.snapshot();
     sending.value = new Set(sending.value).add(key);
     try {
-      return await run();
+      await run(request);
     } finally {
       if (remoteAccountEpoch.isCurrent(request)) sending.value = new Set([...sending.value].filter((item) => item !== key));
     }
   }
 
-  const checkInRemote = () => send("checkIn", sendCheckIn);
-  async function sendCheckIn(): Promise<{ ok: boolean; gained: number; streak: number; multiplier: number;
-    reason?: CoverageRefusal;
-    /** Set when the receipt never arrived: what the read afterwards shows (the reward amount is not in it). */
-    readBack?: Exclude<CommandOutcome, "refused"> }> {
-    if (!remoteApiEnabled) return { ok: false, gained: 0, streak: 0, multiplier: 1 };
-    const request = remoteAccountEpoch.snapshot();
+  // 写命令的 canonical 响应已经证明成功：结果立即给出，随后的读只补全快照，读失败不能把成功降级成失败。
+  const checkInRemote = () => send("checkIn", async (request) => {
     // 签到的幂等日必须来自 Java 的权威业务日；浏览器 UTC 日在 H5 业务时区边界会产生错键。
-    if (!await refreshRemote(request)) {
-      return { ok: false, gained: 0, streak: 0, multiplier: 1 };
-    }
-    const businessDate = remoteServerDate.value;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) {
-      return { ok: false, gained: 0, streak: 0, multiplier: 1 };
-    }
+    const read = await refreshRemote(request);
+    const command = { kind: "checkIn", date: remoteServerDate.value } as const;
+    if (!read || !/^\d{4}-\d{2}-\d{2}$/.test(command.date)) { settle(request, { command, done: false }); return; }
+    const streakBefore = signInStreak.value;
     try {
-      const result = await pointsApi.checkIn(`h5-check-in:${businessDate}`);
-      if (!remoteAccountEpoch.isCurrent(request)) return { ok: false, gained: 0, streak: 0, multiplier: 1 };
+      const result = await pointsApi.checkIn(`h5-check-in:${command.date}`);
+      if (!remoteAccountEpoch.isCurrent(request)) return;
       const checkedAt = Date.parse(`${result.checkInDate}T00:00:00Z`);
       remoteCheckedInToday.value = true;
       remoteServerDate.value = result.checkInDate;
       if (Number.isFinite(checkedAt)) lastSignedInAt.value = checkedAt;
       signInStreak.value = result.streakDays;
       longestStreak.value = Math.max(longestStreak.value, result.streakDays);
-      // 写命令的 canonical 响应已经证明成功；后续读刷新失败不能把成功降级成失败，也不能清空旧快照。
-      await refreshRemote(request);
-      return { ok: true, gained: result.rewardNex, streak: result.streakDays, multiplier: result.multiplier };
+      settle(request, { command: { kind: "checkIn", date: result.checkInDate }, done: true,
+        checkIn: { gained: result.rewardNex, streak: result.streakDays, multiplier: result.multiplier, streakBefore } });
+      void refreshRemote(request);
     } catch (cause) {
-      const readBack = await readBackCommand({ kind: "checkIn", date: businessDate }, cause, request);
-      return { ok: false, gained: 0, streak: 0, multiplier: 1, reason: coverageRefusal(cause),
-        readBack: readBack === "refused" ? undefined : readBack };
+      await settleFailed(request, command, cause);
     }
-  }
+  });
 
-  const claimMilestoneRemote = (day: number) => send(`milestone:${day}`, () => sendMilestone(day));
-  /** `reward` is what the receipt says was paid; a result shown by a later read has none (the list carries the current setting). */
-  async function sendMilestone(day: number): Promise<{ outcome: CommandOutcome; reward?: DailyMilestoneClaimResult; reason?: CoverageRefusal }> {
-    if (!remoteApiEnabled || Date.now() < retryAt) return { outcome: "refused" };
-    const request = remoteAccountEpoch.snapshot();
-    const milestoneId = remoteMilestoneIds.value[day];
-    if (!milestoneId) return { outcome: "refused" };
+  /** `milestoneId` from a page whose own list has it, where this store may not have read yet. */
+  const claimMilestoneRemote = (day: number, milestoneId = remoteMilestoneIds.value[day]) => send(`milestone:${day}`, async (request) => {
+    const command = { kind: "milestone", day } as const;
+    if (!milestoneId || Date.now() < retryAt) { settle(request, { command, done: false }); return; }
     try {
-      const result = await pointsApi.claimMilestone(milestoneId, `h5-milestone:${milestoneId}`);
-      if (!remoteAccountEpoch.isCurrent(request)) return { outcome: "refused" };
-      claimedMilestones.value = Array.from(new Set([...claimedMilestones.value, result.milestoneDay]));
+      const reward = await pointsApi.claimMilestone(milestoneId, `h5-milestone:${milestoneId}`);
+      if (!remoteAccountEpoch.isCurrent(request)) return;
+      claimedMilestones.value = Array.from(new Set([...claimedMilestones.value, day]));
       remoteMilestones.value = remoteMilestones.value.map((milestone) => (
-        milestone.milestoneId === result.milestoneId
+        milestone.milestoneId === reward.milestoneId
           ? { ...milestone, status: "CLAIMED" as const }
           : milestone
       ));
-      // POST 的 canonical 响应已经确认领取；GET 回读只是补全快照，失败不得回滚成功提示。
-      await refreshRemote(request);
-      return { outcome: "done", reward: result };
+      settle(request, { command, done: true, reward });
+      void refreshRemote(request);
     } catch (cause) {
-      return { outcome: await readBackCommand({ kind: "milestone", day }, cause, request), reason: coverageRefusal(cause) };
+      await settleFailed(request, command, cause);
     }
-  }
+  });
 
-  const useSaverRemote = () => send("saver", sendSaver);
-  async function sendSaver(): Promise<CommandOutcome> {
-    if (!remoteApiEnabled) return "refused";
-    const request = remoteAccountEpoch.snapshot();
-    if (!await refreshRemote(request)) return "refused";
-    const businessDate = remoteServerDate.value;
-    const before = lastSignedInAt.value;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) return "refused";
+  const claimEarningRemote = (id: string) => send(`earning:${id}`, async (request) => {
+    const command = { kind: "earning", id } as const;
     try {
-      const result = await pointsApi.useSaver(`h5-streak-saver:${businessDate}`);
-      if (!remoteAccountEpoch.isCurrent(request)) return "refused";
+      await pointsApi.evaluateEarningMilestones(`h5-achievement-earning:${id}`, id);
+      if (!remoteAccountEpoch.isCurrent(request)) return;
+      claimedEarnings.value = [...claimedEarnings.value, id];
+      settle(request, { command, done: true });
+      void refreshRemote(request);
+    } catch (cause) {
+      await settleFailed(request, command, cause);
+    }
+  });
+
+  const useSaverRemote = () => send("saver", async (request) => {
+    const read = await refreshRemote(request);
+    const command = { kind: "saver", date: remoteServerDate.value, savers: streakSavers.value } as const;
+    if (!read || !/^\d{4}-\d{2}-\d{2}$/.test(command.date)) { settle(request, { command, done: false }); return; }
+    try {
+      const result = await pointsApi.useSaver(`h5-streak-saver:${command.date}`);
+      if (!remoteAccountEpoch.isCurrent(request)) return;
       signInStreak.value = result.restoredStreak;
       longestStreak.value = Math.max(longestStreak.value, result.restoredStreak);
       streakSavers.value = result.streakSavers;
       const restoredAt = Date.parse(`${result.effectiveLastCheckInDate}T00:00:00Z`);
       if (Number.isFinite(restoredAt)) lastSignedInAt.value = restoredAt;
-      // 与签到、里程碑一致：写响应是成功 authority，回读失败只保留当前确认态。
-      await refreshRemote(request);
-      return "done";
+      settle(request, { command, done: true });
+      void refreshRemote(request);
     } catch (cause) {
-      return readBackCommand({ kind: "saver", lastSignedInAt: before }, cause, request);
+      await settleFailed(request, command, cause);
     }
-  }
+  });
 
   // 落盘唯一出口:乐观并发提交器。签到 / 里程碑 / saver 都是**每日或一次性配额**,
   // 覆盖式写会让两个标签页各领一次(daily 页领完直接 app.creditNex → 白发币)。
@@ -423,6 +477,7 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
       sending.value = new Set();
       unresolvedCommands.value = [];
       settledCommands.value = [];
+      toldUntil = 0;
       return;
     }
     const next = rows.bind(rawAccountKey) ?? defaults();
@@ -543,11 +598,12 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
   }
 
   return {
-    history, lastSignedInAt, signInStreak, longestStreak, streakSavers, claimedMilestones,
-    remoteCheckedInToday, remoteNextResetAt, remoteReadState, remoteHasSnapshot, remoteReadRetryable, remoteReadDenial, retryNotBefore,
+    history, lastSignedInAt, signInStreak, longestStreak, streakSavers, claimedMilestones, claimedEarnings,
+    remoteSnapshot, remoteCheckedInToday, remoteNextResetAt, remoteReadState, remoteHasSnapshot, remoteReadRetryable, remoteReadDenial, retryNotBefore,
     topStreakers, remoteMilestones, remotePowerUps, remoteRules,
     signIn, useSaver, claimMilestone, bindAccount, refreshRemote, ensureRemote, recoverDeniedRead,
-    checkInRemote, claimMilestoneRemote, useSaverRemote, applyActivatedPowerUp, readBackCommand, sending, unresolvedCommands, settledCommands, takeSettled,
+    checkInRemote, claimMilestoneRemote, claimEarningRemote, useSaverRemote, applyActivatedPowerUp, readBackCommand,
+    sending, unresolved, underWay, settledCommands, takeSettled,
   };
 });
 

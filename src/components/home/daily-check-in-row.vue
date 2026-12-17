@@ -62,18 +62,19 @@ const submitting = computed(() => faucet.sending.has('checkIn'));
 const rewardFeedback = ref<{ title: string; body: string } | null>(null);
 // The today node fills once after a confirmed check-in; it resets when the page is left.
 const filledToday = ref(false);
-let visible = true, visit = 0;
+let visible = true;
 const ready = computed(() => remoteApiEnabled && (faucet.remoteReadState === 'ready'
   || (['loading','error'].includes(faucet.remoteReadState) && faucet.remoteHasSnapshot)));
 const checked = computed(() => ready.value && faucet.remoteCheckedInToday);
-// A check-in whose result never came back: the row says so and leads to the check-in page until a read shows it.
-const unresolvedCheckIn = computed(() => faucet.unresolvedCommands.some(({ command }) => command.kind === 'checkIn'));
+// A check-in whose result never came back, or a streak saver still changing the same streak: the row says so and leads to
+// the check-in page until a read shows it.
+const streakUnsettled = computed(() => faucet.unresolved.has('checkIn') || faucet.underWay.has('saver'));
 // A kept snapshot looks the same while it re-reads or waits out a transient failure (R1); only a refusal or no snapshot changes it.
-const refreshingSnapshot = computed(() => faucet.remoteHasSnapshot && !unresolvedCheckIn.value
+const refreshingSnapshot = computed(() => faucet.remoteHasSnapshot && !streakUnsettled.value
   && (faucet.remoteReadState === 'loading' || faucet.remoteReadState === 'error' && faucet.remoteReadRetryable));
-const canCheckIn = computed(() => remoteApiEnabled && !unresolvedCheckIn.value && (faucet.remoteReadState === 'ready' || refreshingSnapshot.value));
+const canCheckIn = computed(() => remoteApiEnabled && !streakUnsettled.value && (faucet.remoteReadState === 'ready' || refreshingSnapshot.value));
 // A temporary first-read failure recovers on its own (03 §3.5.2): the row keeps its unknown placeholder and 查看签到.
-const showUnconfirmed = computed(() => unresolvedCheckIn.value
+const showUnconfirmed = computed(() => streakUnsettled.value
   || faucet.remoteReadState === 'error' && !faucet.remoteHasSnapshot && !faucet.remoteReadRetryable);
 const baseReward = computed(() => dailyBaseReward(faucet.remoteRules));
 const checkInLabel = computed(() => !canCheckIn.value ? copy.value.viewDaily : checked.value ? copy.value.checkedIn : copy.value.checkIn);
@@ -90,7 +91,7 @@ const subtitle = computed<{ lead: string; reward: string; tail: string } | null>
   if (faucet.remoteReadDenial) return { lead: geoPolicyUserMessage(faucet.remoteReadDenial, t.value.geoPolicy) || t.value.rewards.readDenied, reward: '', tail: '' };
   if (showUnconfirmed.value) return { lead: t.value.daily.checkInUnconfirmed, reward: '', tail: '' };
   if (!ready.value) return null;
-  const claimable = faucet.remoteMilestones.filter(m => m.status === 'CLAIMABLE').sort((a, b) => a.milestoneDay - b.milestoneDay)[0];
+  const claimable = faucet.remoteMilestones.filter(m => m.status === 'CLAIMABLE' && !faucet.underWay.has(`milestone:${m.milestoneDay}`)).sort((a, b) => a.milestoneDay - b.milestoneDay)[0];
   if (claimable) return { lead: fmt(t.value.daily.milestones.dayLabel, { n: claimable.milestoneDay }) + ' ', reward: milestoneReward(claimable), tail: ' · ' + t.value.daily.milestones.claim };
   const next = days.value.find(day => day.gift && !day.done);
   if (next?.gift) return {
@@ -107,21 +108,24 @@ const railFill = computed(() => {
 });
 function refresh(maxAgeMs = 10_000) { if (visible && remoteApiEnabled) void faucet.ensureRemote(maxAgeMs); }
 useAutoRecovery({
-  failed: () => faucet.remoteReadState === 'error' && faucet.remoteReadRetryable || faucet.unresolvedCommands.length > 0,
+  failed: () => faucet.remoteReadState === 'error' && faucet.remoteReadRetryable || faucet.unresolved.size > 0,
   denied: () => !!faucet.remoteReadDenial,
   retry: () => faucet.ensureRemote(),
   retryOnPullOrReconnect: () => faucet.recoverDeniedRead(),
   retryNotBefore: faucet.retryNotBefore,
   repeatMs: 30_000,
-  repeatWhile: () => faucet.unresolvedCommands.length > 0,
+  repeatWhile: () => faucet.unresolved.size > 0,
+  // A pull that read fine has not failed because a result is still on its way.
+  quiet: () => faucet.remoteReadState !== 'error',
 });
-/** The check-in result, whether it came back at once or a later read showed it. */
-function tellCheckIn(done: boolean, reason?: string) {
-  if (done) { toast.success(t.value.daily.checkedInShort, fmt(t.value.daily.streakSummary, { n: faucet.signInStreak })); filledToday.value = true; }
-  else toast.error(reason ?? t.value.daily.checkInFailed);
-}
+/** The check-in result: the rising reward from the receipt, or a message when only a later read showed it. */
 function tellSettled() {
-  if (visible) for (const { done } of faucet.takeSettled(command => command.kind === 'checkIn')) tellCheckIn(done);
+  const settled = visible ? faucet.takeSettled(command => command.kind === 'checkIn') : undefined;
+  if (!settled) return;
+  if (!settled.done) { toast.error(coverageRefusalText(settled.reason, t.value.binary.blockReasons) ?? t.value.daily.checkInFailed); return; }
+  if (settled.checkIn) rewardFeedback.value = dailyCheckInSuccessCopy(settled.checkIn, t.value.daily);
+  else toast.success(t.value.daily.checkedInShort, fmt(t.value.daily.streakSummary, { n: faucet.signInStreak }));
+  filledToday.value = true;
 }
 watch(() => faucet.settledCommands, tellSettled);
 function openDaily() {
@@ -130,22 +134,17 @@ function openDaily() {
 }
 onMounted(() => { tellSettled(); refresh(); });
 onShow(() => { visible = true; tellSettled(); refresh(); });
-onHide(() => { visible = false; visit++; rewardFeedback.value = null; filledToday.value = false; });
-onUnmounted(() => { visible = false; visit++; });
+onHide(() => { visible = false; rewardFeedback.value = null; filledToday.value = false; });
+onUnmounted(() => { visible = false; });
 watch(() => [app.accountKey, app.accountBindingEpoch, locale.code], () => {
   rewardFeedback.value = null;
   filledToday.value = false;
   void nextTick(() => refresh(0));
 });
-async function checkIn() {
+function checkIn() {
   if (submitting.value || !visible || refreshingSnapshot.value) return;
-  if (faucet.remoteReadState !== 'ready' || checked.value) { navTo('/pages/daily/daily'); return; }
-  const scope = `${app.accountKey}:${app.accountBindingEpoch}:${visit}`;
-  const result = await faucet.checkInRemote();
-  if (!visible || scope !== `${app.accountKey}:${app.accountBindingEpoch}:${visit}`) return;
-  if (result.ok) { rewardFeedback.value = dailyCheckInSuccessCopy(result, t.value.daily); filledToday.value = true; }
-  // An unknown result needs no message: the row says it until a read shows it.
-  else if (result.readBack !== 'unknown') tellCheckIn(result.readBack === 'done', coverageRefusalText(result.reason, t.value.binary.blockReasons));
+  if (!canCheckIn.value || checked.value) { navTo('/pages/daily/daily'); return; }
+  void faucet.checkInRemote();
 }
 </script>
 <style scoped>
