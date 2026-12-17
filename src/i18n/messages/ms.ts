@@ -2109,6 +2109,8 @@ export const ms: Messages = {
       joinedTitle: "Menyertai \"{name}\"",
       joinedBody: "Kemajuan dijejak secara automatik · kembali untuk menuntut apabila selesai.",
       claimedTitle: "+{n}\u00A0UVT dikreditkan",
+      joinFailed: "Tidak dapat menyertai sekarang. Sila cuba lagi nanti.",
+      claimFailed: "Tidak dapat dituntut sekarang. Sila cuba lagi nanti.",
       discountClaimedTitle: "Diskaun dituntut",
     },
     progressLabel: "Kemajuan",
@@ -2388,6 +2390,7 @@ export const ms: Messages = {
     claimRetry: "Tuntut semula",
     claimExhausted: "Baucar ini sudah habis dituntut",
     claimUnavailable: "Baucar ini tidak dapat dituntut buat masa ini",
+    claimFailed: "Tidak dapat dituntut sekarang. Sila cuba lagi nanti.",
   },
   rewards: {
     title: "Ganjaran saya",
@@ -3063,6 +3066,7 @@ export const ms: Messages = {
     formSubmitDisabled: "Isi semua medan",
     formDisclaimer: "Kad ujian hanya menyokong pemautan, menetapkan kad lalai dan nyahpaut. Kad ini tidak dicaj semasa pembayaran. Jenama kad, empat digit terakhir, tarikh luput dan nama pemegang kad disimpan. Nombor kad penuh dan CVV diproses di halaman ini sahaja dan tidak dihantar atau disimpan.",
     bindToast: "{brand} •••• {last4} dipautkan",
+    bindFailed: "Kad tidak dapat dipautkan sekarang. Sila cuba lagi nanti.",
   },
   onboarding: {
     phoneComputeUnit: "mata pengkomputeran",
@@ -5485,6 +5489,7 @@ export const ms: Messages = {
     thisWeek: "Minggu ini",
     checkInUnconfirmed: "Status daftar masuk belum disahkan",
     checkInUnavailable: "Daftar masuk tidak tersedia",
+    checkInFailed: "Tidak dapat mendaftar masuk sekarang. Sila cuba lagi nanti.",
     checkInCta: "Daftar masuk · +2.00\u00A0UVT",
     balance: "Baki",
     points: "UVT",
@@ -5510,6 +5515,7 @@ export const ms: Messages = {
       daysLeft: "{n} hari lagi",
       dayLabel: "Hari {n}",
       claimedDay: "Sasaran hari {n} dituntut",
+      claimFailed: "Tidak dapat dituntut sekarang. Sila cuba lagi nanti.",
       badgeLabel: "Lencana",
       rewardPoints: "Mata",
       rewardSpin: "Tiket putaran",
@@ -5542,6 +5548,7 @@ export const ms: Messages = {
       use: "Guna 1 pemulih",
       empty: "Tiada pemulih rentetan",
       restored: "Rentetan dipulihkan",
+      useFailed: "Rentetan tidak dapat dipulihkan sekarang. Sila cuba lagi nanti.",
       onlyWhenBroken: "Pemulih rentetan hanya berfungsi selepas anda terlepas sehari.",
     },
     topStreakers: {

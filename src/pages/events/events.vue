@@ -327,7 +327,7 @@ async function handleJoin(ev: EnrichedEvent) {
       command: () => eventQuest.joinRemote(ev.id),
       refresh: () => loadRemoteEvents(),
       onSuccess: () => toast.success(t.value.events.toast.joinedTitle.replace("{name}", ev.title), t.value.events.toast.joinedBody),
-      onFailure: () => toast.error(t.value.authOtp.errorServiceUnavailable),
+      onFailure: () => toast.error(t.value.events.toast.joinFailed),
       });
       return;
     }
@@ -359,7 +359,7 @@ async function handleClaim(ev: EnrichedEvent) {
       command: () => eventQuest.claimRemote(ev.id),
       refresh: () => loadRemoteEvents(),
       onSuccess: () => toast.success(t.value.events.claimedReward.replace("{reward}", ev.reward), ev.title),
-      onFailure: () => toast.error(t.value.authOtp.errorServiceUnavailable),
+      onFailure: () => toast.error(t.value.events.toast.claimFailed),
       });
       return;
     }

@@ -241,7 +241,7 @@ async function handleBind() {
       if (bound.status !== "BOUND" || readBack?.status !== "BOUND") throw new Error("CARD_BIND_READBACK_MISMATCH");
     } catch {
       isBinding.value = false;
-      toast.error(t.value.authOtp.errorServiceUnavailable);
+      toast.error(t.value.cards.bindFailed);
       return;
     }
     toast.success(fmt(t.value.cards.bindToast, { brand: brandLabel(card.brand), last4: card.last4 }));

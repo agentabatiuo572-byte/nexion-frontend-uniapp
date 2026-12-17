@@ -1637,6 +1637,8 @@ trustReserve: "No verifiable reserve information available.",
       joinedTitle: "Joined «{name}»",
       joinedBody: "Progress auto-tracks · come back to claim when complete.",
       claimedTitle: "+{n}\u00A0UVT credited",
+      joinFailed: "Can't join right now. Please try again later.",
+      claimFailed: "Can't claim right now. Please try again later.",
       discountClaimedTitle: "Discount claimed",
     },
 
@@ -1941,6 +1943,7 @@ chooseMethod: "Choose how to join the UVEL network",
     claimRetry: "Retry claim",
     claimExhausted: "This voucher is fully claimed",
     claimUnavailable: "This voucher can't be claimed right now",
+    claimFailed: "Can't claim right now. Please try again later.",
 
 },
   // My Rewards (我的奖励) — vouchers (available/expired) + system rewards (USDT/UVT).
@@ -2660,6 +2663,7 @@ rankBenefits: "View rank benefits",
     formDisclaimer:
       "Test cards support binding, setting a default card, and unbinding only. They are not charged at checkout. The card brand, last four digits, expiry date, and cardholder name are retained. Full card numbers and CVV are processed on this page only and are not sent or stored.",
     bindToast: "Bound {brand} •••• {last4}",
+    bindFailed: "Can't bind this card right now. Please try again later.",
   },
   onboarding: {
     phoneComputeUnit: "compute points",
@@ -5190,6 +5194,7 @@ timeHoursAgo: "{n}h ago",
     // it cannot be pressed instead of offering an active check-in.
     checkInUnconfirmed: "Check-in state unconfirmed",
     checkInUnavailable: "Check-in unavailable",
+    checkInFailed: "Can't check in right now. Please try again later.",
     checkInCta: "Sign in · +2.00\u00A0UVT",
     balance: "Balance",
     points: "UVT",
@@ -5216,6 +5221,7 @@ timeHoursAgo: "{n}h ago",
       daysLeft: "{n}d to unlock",
       dayLabel: "Day {n}",
       claimedDay: "Day {n} milestone claimed",
+      claimFailed: "Can't claim right now. Please try again later.",
       badgeLabel: "Badge",
       // Reward-kind units. Unknown server enum values must never reach the page
       // as raw codes, so the presentation layer falls back to `rewardUnknown`.
@@ -5252,6 +5258,7 @@ timeHoursAgo: "{n}h ago",
       use: "Use 1 saver",
       empty: "No streak savers available",
       restored: "Streak restored",
+      useFailed: "Can't restore your streak right now. Please try again later.",
       onlyWhenBroken: "Streak Savers only work after you miss a day.",
     },
     topStreakers: {

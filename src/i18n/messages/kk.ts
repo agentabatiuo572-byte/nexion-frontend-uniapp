@@ -2109,6 +2109,8 @@ export const kk: Messages = {
       joinedTitle: "Қосылдыңыз: «{name}»",
       joinedBody: "Барыс автоматты қадағаланады · аяқталғанда сыйақыны алуға оралыңыз.",
       claimedTitle: "+{n}\u00A0UVT түсті",
+      joinFailed: "Қазір қатысу мүмкін болмады. Кейінірек қайталаңыз.",
+      claimFailed: "Қазір алынбады. Кейінірек қайталаңыз.",
       discountClaimedTitle: "Жеңілдік алынды",
     },
     progressLabel: "Барыс",
@@ -2388,6 +2390,7 @@ export const kk: Messages = {
     claimRetry: "Қайталау",
     claimExhausted: "Бұл ваучер таусылды",
     claimUnavailable: "Бұл ваучерді қазір алу мүмкін емес",
+    claimFailed: "Қазір алынбады. Кейінірек қайталаңыз.",
   },
   rewards: {
     title: "Менің сыйақыларым",
@@ -3063,6 +3066,7 @@ export const kk: Messages = {
     formSubmitDisabled: "Барлық өрісті толтырыңыз",
     formDisclaimer: "Тест карталары тек байланыстыруды, әдепкі картаны орнатуды және ажыратуды қолдайды. Рәсімдеу кезінде олардан ақша алынбайды. Карта бренді, соңғы төрт цифры, мерзімі және иесінің аты сақталады. Толық карта нөмірі мен CVV тек осы бетте өңделеді, жіберілмейді және сақталмайды.",
     bindToast: "Байланыстырылды: {brand} •••• {last4}",
+    bindFailed: "Картаны қазір байланыстыру мүмкін болмады. Кейінірек қайталаңыз.",
   },
   onboarding: {
     phoneComputeUnit: "есептеу ұпайы",
@@ -5485,6 +5489,7 @@ export const kk: Messages = {
     thisWeek: "Осы апта",
     checkInUnconfirmed: "Белгі күйі расталмады",
     checkInUnavailable: "Белгі қою қолжетімсіз",
+    checkInFailed: "Қазір белгі қойылмады. Кейінірек қайталаңыз.",
     checkInCta: "Белгі қою · +2.00\u00A0UVT",
     balance: "Баланс",
     points: "UVT",
@@ -5510,6 +5515,7 @@ export const kk: Messages = {
       daysLeft: "{n} күн қалды",
       dayLabel: "{n}-күн",
       claimedDay: "{n}-күн сыйақысы алынды",
+      claimFailed: "Қазір алынбады. Кейінірек қайталаңыз.",
       badgeLabel: "Белгіше",
       rewardPoints: "Ұпай",
       rewardSpin: "Айналдыру билеті",
@@ -5542,6 +5548,7 @@ export const kk: Messages = {
       use: "1 карта қолдану",
       empty: "Қалпына келтіру картасы жоқ",
       restored: "Серия қалпына келді",
+      useFailed: "Серия қазір қалпына келмеді. Кейінірек қайталаңыз.",
       onlyWhenBroken: "Картаны бір күн белгі қоймай қалғанда ғана қолдануға болады.",
     },
     topStreakers: {
