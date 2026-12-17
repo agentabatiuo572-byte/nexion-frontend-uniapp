@@ -46,7 +46,10 @@
                 class="achievement-row flex items-center" :class="{'achievement-row--badge': grp.key === 'badges', 'achievement-row--locked': row.status === 'LOCKED', 'achievement-row--ready': row.status === 'CLAIMABLE'}"
                 :style="[grp.key === 'badges' ? {} : rowStyle(i !== 0), {'--ui-growth-delay': Math.min(i * 60, 480) + 'ms'}]"
               >
-                <view v-if="grp.key === 'badges'" class="achievement-medal shrink-0"><NxObjectIcon kind="medal" tone="var(--v5-warning)" :muted="row.status === 'LOCKED'"><view v-html="iconSvg(row.iconId, 'currentColor')" /></NxObjectIcon></view>
+                <view v-if="grp.key === 'badges'" class="achievement-medal shrink-0" :class="{ 'achievement-medal--art': !!streakBadgeSrc(row) }">
+                  <image v-if="streakBadgeSrc(row)" class="achievement-streak-art" :src="streakBadgeSrc(row)" mode="aspectFit" aria-hidden="true" />
+                  <NxObjectIcon v-else kind="medal" tone="var(--v5-warning)" :muted="row.status === 'LOCKED'"><view v-html="iconSvg(row.iconId, 'currentColor')" /></NxObjectIcon>
+                </view>
                 <NxIconTile v-else :tone="row.status === 'LOCKED' ? 'muted' : 'amber'" size="m">
                   <view style="display: grid" v-html="iconSvg(row.iconId, 'currentColor')" />
                 </NxIconTile>
@@ -141,6 +144,8 @@ import { readAchievementsForCurrentSession, type AchievementRemoteReadFailure } 
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { useNow } from "@/composables/use-now";
+import { useTheme } from "@/store/theme";
+import { achievementBadgeImage } from "@/lib/streak-badge-art";
 
 const t = useT();
 import { useLocaleStore } from '@/store/locale';
@@ -148,6 +153,11 @@ import { uiLocale } from "@/i18n";
 const locale = useLocaleStore();
 const emptyAchievements = computed(() => ({ zh: '暂时没有可参与的成就', en: 'No achievements available yet', vi: 'Hiện chưa có thành tích khả dụng', id: 'Belum ada pencapaian yang tersedia', ms: 'Belum ada pencapaian tersedia', fil: 'Wala pang available na achievement', ru: 'Доступных достижений пока нет', kk: 'Әзірге қолжетімді жетістік жоқ', uz: 'Hozircha yutuqlar yoʻq' })[uiLocale(locale.code)]);
 const w = computed(() => t.value.achievements);
+const theme = useTheme();
+const resolvedTheme = computed(() => theme.resolved);
+function streakBadgeSrc(row: RemoteMilestoneRow): string | undefined {
+  return achievementBadgeImage(String(row.id), row.status !== "LOCKED", resolvedTheme.value);
+}
 const app = useApp();
 const ach = useAchievements();
 const remoteSnapshot = ref<DailySnapshot | null>(null);
@@ -601,6 +611,8 @@ function claimBtnStyle(claimed: boolean): CSSProperties {
 .achievement-summary > view:last-child { transform:translate(2px,2.5px); }
 .achievement-summary > view:last-child > text:last-child { margin-top:4px; }
 .achievement-row--badge:not(.achievement-row--locked) > view:first-child { background:var(--v5-brand-soft)!important; }
+.achievement-row.achievement-row--badge > view.achievement-medal--art.achievement-medal--art:first-child { width:48px !important; height:48px !important; border-radius:0 !important; background:none !important; box-shadow:none !important; }
+.achievement-streak-art { width:48px; height:48px; display:block; }
 
 /* Text beside the reward or claim button while it has room; when the button would squeeze it narrower than 105px
    (long languages), the text takes the row and the button drops to the bottom-right. */
