@@ -5183,7 +5183,7 @@ timeHoursAgo: "{n}小时前",
       // BUG 195:该档指向的业务当前整体停用时,不能继续承诺可激活。
       suspended: "业务暂停",
       suspendedDesc: "目标业务当前已暂停，暂不可激活；既有权益记录保留",
-      pending: "业务状态待核实",
+      pending: "待核实",
       pendingDesc: "暂时无法核实是否开放，请稍后刷新",
       footerWait: "部分徽章暂未开放或状态待核实",
       activate: "激活",

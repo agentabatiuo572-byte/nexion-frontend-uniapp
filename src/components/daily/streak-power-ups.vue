@@ -155,7 +155,7 @@
       </view>
 
       <!-- Multi-tier layout (2–3 fit width, 4+ scroll horizontally) -->
-      <view v-else class="spu-shelfbox" :class="{ 'spu-shelfbox--scroll': layout.isScroll }" :data-hd-ignore="layout.isScroll ? '1' : undefined">
+      <view v-else class="spu-shelfbox" :class="{ 'spu-shelfbox--scroll': layout.isScroll }">
         <view
           class="spu-shelf"
           :class="{ 'spu-shelf--duo': layout.duo, 'spu-shelf--allon': layout.allOn, 'spu-shelf--scroll': layout.isScroll }"
@@ -628,12 +628,8 @@ const layout = computed(() => {
 });
 
 const showActivatedCheck = computed(() => w.value.activated.length <= 4);
-const showBusyLabel = computed(() => {
-  const len = w.value.activating.length;
-  if (powerUps.value.length === 1) return len <= 10;
-  if (layout.value.duo) return len <= 4;
-  return len <= 8;
-});
+// The busy button keeps its width, so a long label gives way to the spinner alone (the spoken name stays).
+const showBusyLabel = computed(() => w.value.activating.length <= 4);
 
 const headlineText = computed(() => {
   const { entries, firstLocked, allOn } = layout.value;
@@ -651,6 +647,7 @@ const headlineText = computed(() => {
       ? fmt(w.value.footerNextOne, { name: firstLocked.p.labelText })
       : fmt(w.value.footerNext, { days, name: firstLocked.p.labelText });
   }
+  if (allOn && entries.length === 1) return fmt(w.value.toastTitle, { name: entries[0].p.labelText });
   if (allOn) return fmt(w.value.footerAll, { n: entries.length });
   return w.value.footerWait;
 });

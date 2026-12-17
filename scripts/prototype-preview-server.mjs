@@ -713,6 +713,7 @@ const server=http.createServer(async(req,res)=>{
       const walletBillsRead=req.method==='GET'&&url.pathname==='/api/app/wallet/bills';
       if((businessRead||walletBillsRead)&&state.dataState==='error')return sendJson(res,{code:503,message:'暂时无法加载，请重试',data:null},503);
       if(businessRead&&state.dataState==='loading')await new Promise(resolve=>setTimeout(resolve,5000));
+      if(state.powerUpState==='slow'&&/^\/api\/points\/power-ups\/\d+\/activate$/.test(url.pathname))await new Promise(resolve=>setTimeout(resolve,4000));
       const eventCommand=demoH4EventCommandResponse(url,req.method,state,req.headers);
       if(eventCommand)return sendJson(res,eventCommand,eventCommand.code||200);
       // A material read that answers late with the facts it saw when it arrived (simulates a GET overtaken by a POST).
