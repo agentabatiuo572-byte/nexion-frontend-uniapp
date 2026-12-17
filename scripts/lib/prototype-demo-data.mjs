@@ -2194,8 +2194,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
         rewardPoints:50*(i+1),status:unlockedAt===null?'LOCKED':'UNLOCKED',
         unlockedAt:unlockedAt===null?null:new Date(unlockedAt).toISOString()};
     });
-    // The two streak badges enter the achievement list when they are activated.
-    data.badgeAchievements.push(...[[1,'STREAK_7',localized(badgeLocale,'团队成长徽章','Team growth badge','Huy hiệu phát triển đội nhóm')],[2,'STREAK_14',localized(badgeLocale,'连续签到徽章','Check-in streak badge','Huy hiệu điểm danh liên tiếp')]].map(([powerUpId,achievementCode,name])=>{
+    // The two streak badges enter the achievement list when they are activated; the server seeds their names in English (B322).
+    data.badgeAchievements.push(...[[1,'STREAK_7','Team Growth Badge'],[2,'STREAK_14','Check-in Streak Badge']].map(([powerUpId,achievementCode,name])=>{
       const owned=state.powerUps?.includes(powerUpId);
       return {achievementCode,name,description:name,category:'STREAK',iconKey:'flame',accentColor:'#FFCB4D',rewardPoints:0,
         status:owned?'UNLOCKED':'LOCKED',unlockedAt:owned?new Date(now).toISOString():null};

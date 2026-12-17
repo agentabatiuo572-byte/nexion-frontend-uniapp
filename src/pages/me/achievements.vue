@@ -331,11 +331,17 @@ const remoteGroups = computed(() => {
     status: row.status,
     iconId: "first_dollar",
   }));
+  // The server seeds these badge names in English; a seeded code shows the locale name, like the check-in page.
+  const seededBadgeNames: Record<string, string> = {
+    STREAK_7: t.value.daily.powerUps.teamGrowthBadge,
+    STREAK_14: t.value.daily.powerUps.checkInStreakBadge,
+    STREAK_MASTER: t.value.daily.milestones.badgeStreakMaster,
+  };
   const badges: RemoteMilestoneRow[] = snapshot.badgeAchievements.map((row) => ({
     key: `badge:${row.achievementCode}`,
     kind: "badge",
     id: row.achievementCode,
-    label: row.name,
+    label: seededBadgeNames[row.achievementCode] ?? row.name,
     description: row.description,
     reward: row.rewardPoints > 0 ? fmt(w.value.pointsReward, { n: row.rewardPoints }) : badgeCategoryLabel(row.category),
     status: row.status,
