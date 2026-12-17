@@ -415,12 +415,17 @@ export function postDemoActivityRewards(state,now) {
 export const demoStreakMilestones=[[3,'UVT',5,null],[7,'UVT',15,null],[14,'USDT',1,null],[21,'UVT',100,null],
   [30,'SPIN',1,null],[60,'USDT',10,null],[100,'BADGE',0,'STREAK_MASTER']];
 
+// Check-in badge scenes (powerUpState): the opening streak and the badges already activated by then.
+export const demoBadgeScenes={ready:[18,[1]],first:[0,[]],near:[6,[]],'two-ready':[15,[]],all:[32,[1,2,3]],rebuilt:[2,[1,2]],
+  pending:[18,[1,2]],single:[18,[]],failed:[18,[1]]};
+
 export function initializeDemoWalletHistory(state,accountAt) {
   state.walletLegacySeed??=false;
-  const days=demoHasEarningsHistory(state)?({normal:12,broken:7}[state.streakState]??0):0;
+  const scene=state.streakState==='normal'?demoBadgeScenes[state.powerUpState]:undefined;
+  const days=demoHasEarningsHistory(state)?(scene?.[0]??{normal:12,broken:7}[state.streakState]??0):0;
   const anchor=days===12&&state.walletOpeningMilestoneAt!=null?state.walletOpeningMilestoneAt+10*day:
     state.streakSeedAt??accountAt;
-  state.walletOpeningStreak??={days,lastAt:days?anchor-(days===12?1:3)*day:null,
+  state.walletOpeningStreak??={days,lastAt:days?anchor-(state.streakState==='broken'?3:1)*day:null,
     checkedInAt:state.checkedIn&&demoHasEarningsHistory(state)?anchor:null};
   // Preserve the opening milestone's position before any recorded outflow.
   if(state.walletOpeningMilestoneAt===undefined){
@@ -440,7 +445,7 @@ export function initializeLegacyStreakSavers(state) {
 function openingCheckIns(state) {
   const {days,lastAt,checkedInAt}=state.walletOpeningStreak;
   const rows=Array.from({length:days},(_,index)=>({at:lastAt-(days-1-index)*day,streakDays:index+1}));
-  if(checkedInAt!==null)rows.push({at:checkedInAt,streakDays:days===12?13:state.saverUsed?8:1});
+  if(checkedInAt!==null)rows.push({at:checkedInAt,streakDays:checkedInAt-lastAt===day?days+1:state.saverUsed?8:1});
   return rows.map(row=>({...row,checkInDate:demoTeamBusinessDate(row.at)}));
 }
 

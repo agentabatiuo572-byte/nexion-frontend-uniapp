@@ -9,7 +9,7 @@ import { installFormalProbeSession } from './lib/formal-probe-session.mjs';
 import { demoDefaults, demoFixture, demoFleetFacts, demoOptions, demoProducts, initializeDemoPreviewAccount, setDemoPromotionReward } from './lib/prototype-demo-data.mjs';
 import { seedDemoDayOneClaim, selectDemoDayOneAccount } from './lib/prototype-demo-day-one.mjs';
 import { previewInterfaceLanguages, updatePreviewHomeDisplay } from './lib/design-review-fixture.mjs';
-import { demoChainDepositAddress, demoChainDepositPolicyFee, demoWalletUsdt, initializeDemoWalletHistory, initializeLegacyStreakSavers, postDemoWalletEntries, recordDemoChainDeposit, seedDemoRewardClawback } from './lib/prototype-demo-wallet.mjs';
+import { demoBadgeScenes, demoChainDepositAddress, demoChainDepositPolicyFee, demoWalletUsdt, initializeDemoWalletHistory, initializeLegacyStreakSavers, postDemoWalletEntries, recordDemoChainDeposit, seedDemoRewardClawback } from './lib/prototype-demo-wallet.mjs';
 import { removeUnreservedLongBankOrder, seedBankSelectionScene, seedLongBankOrder } from './lib/prototype-demo-bank.mjs';
 import { disabledLongOptions, normalizeDemoLongContent } from './lib/prototype-demo-long-content.mjs';
 import { demoUserSelectedBank, restoreDemoBankWithdrawals, updateDemoBankWithdrawals } from './lib/prototype-demo-secondary.mjs';
@@ -284,7 +284,7 @@ const server=http.createServer(async(req,res)=>{
         const accountPayment=value=>['low-balance','reward-clawback-debt','urgent','late'].includes(value)?value:'';
         const update=JSON.parse(body||'{}'),wasEmpty=state.dataState==='empty',wasContent=state.contentState,
           wasPaymentMode=demoPaymentScenario(state),wasMissing=demoPaymentIntentMissing(state),
-          wasTrialQuote=state.trialQuoteState,wasStreak=state.streakState,wasPromotionBuyer=state.promotionBuyer,
+          wasTrialQuote=state.trialQuoteState,wasStreak=state.streakState,wasPowerUps=state.powerUpState,wasPromotionBuyer=state.promotionBuyer,
           wasBankAvailability=state.bankAvailabilityState;
         const now=Date.now();
         // Resolve linked reminder/showcase options before validating the prospective scenario.
@@ -451,7 +451,7 @@ const server=http.createServer(async(req,res)=>{
         if(taskSelection)delete state.weekClaims;
         if(update.riskState)delete state.riskDemo;
         // Install a different opening streak before the user records a streak or milestone command.
-        const replaceStreak=wasStreak!==state.streakState&&!state.walletLegacySeed
+        const replaceStreak=(wasStreak!==state.streakState||wasPowerUps!==state.powerUpState)&&!state.walletLegacySeed
           &&!state.walletMovements?.some(row=>row.bizType==='DAILY_CHECK_IN'||row.bizType==='DAILY_MILESTONE')
           &&!state.milestoneClaimReceipts?.some(({result})=>result)&&!state.saverUsed;
         if(update.reset||scenarioChange||replaceStreak){
@@ -461,6 +461,8 @@ const server=http.createServer(async(req,res)=>{
           state.checkedIn=false;
           state.milestoneClaims=[];
           initializeDemoWalletHistory(state,state.previewFactsAt??startedAt);
+          const badgeScene=state.streakState==='normal'?demoBadgeScenes[state.powerUpState]:undefined;
+          if(badgeScene)state.powerUps=[...badgeScene[1]];
         }
         if(update.reset||scenarioChange)seedDemoDayOneClaim(state,previewSelectedAccountId(state),now);
         if(state.withdrawLimitState==='used'&&(update.reset||scenarioChange||update.withdrawLimitState==='used'))
