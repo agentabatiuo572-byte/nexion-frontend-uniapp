@@ -1148,6 +1148,44 @@ body {
   .nx-glass-bar:not(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) > :not(.nx-tray-overlay):not(:focus-visible), .nx-tray-float:not(:focus-visible) { outline:1px solid CanvasText;outline-offset:-1px; }
   .nx-glass-bar:not(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) .nx-button--primary.nx-button--disabled > .nx-button__surface, .nx-glass-bar:not(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) [role="button"][aria-disabled="true"]:not(.nx-button, .nx-tray-text), .nx-glass-bar:not(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) .nx-tray-status, .nx-tray-float.nx-button--primary.nx-button--disabled > .nx-button__surface, .nx-glass-bar:is(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) .nx-button--primary.nx-button--disabled > .nx-button__surface, .nx-glass-bar:is(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) [role="button"][aria-disabled="true"]:not(.nx-button, .nx-tray-text) { color:GrayText;background:Canvas;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none; }
 }
+/* Bank payment page hosted inside an H5 page (Lite cashiers: wallet top-up and purchase payment), after the scroll-edge look of
+   iOS 26: no bar surface anywhere. The bank page runs to the top of the screen and the title and close button float on it, over
+   a frost with no edge (it replaces the status-bar material here): clear 28px below the bar, then four blur bands, each starting
+   higher and stronger than the one before, under a wash of the page colour that is strong enough behind the bar's text to keep
+   it readable on a QR code. The bank page ends above the floating button, so nothing in it is covered, and its lower edge fades
+   into the page colour. The bank page is a light page in both themes, so the page colour is white and the cashier uses the light
+   values of the tokens in it, with data-theme="light" on the bar for the close button's light glass. Only the close button takes
+   touches in the bar; the bar sits under the status bar's indicators (z110). */
+.nx-bankpage { position: fixed; inset: 0; z-index: 955; display: flex; flex-direction: column; background: #fff; color: var(--v5-ink);
+  --v5-bg: #fff; --v5-surface-2: #FAF7F0; --v5-ink: #13141A; --v5-ink-2: #4A4E57; --v5-warning-ink: #926111; --v5-danger: #99443B; }
+.nx-bankpage .nx-statusbar-material { display: none; }
+.nx-bankpage__bar { position: absolute; z-index: 100; inset: 0 0 auto; display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px; align-items: center; column-gap: 12px; height: 56px; padding: env(safe-area-inset-top) 16px 0; box-sizing: content-box; pointer-events: none; }
+/* 36px glass circle, 44px hit area (03 §3.1). */
+.nx-bankpage__close { position: relative; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--v5-ink-2); cursor: pointer; pointer-events: auto; }
+.nx-bankpage__close::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+.nx-bankpage__mid { min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.nx-bankpage__title { font: 600 var(--ui-type-nav-title)/var(--ui-type-nav-title-lh) var(--font-v5); }
+.nx-bankpage__frost { position: absolute; z-index: -1; inset: 0 0 -28px; }
+.nx-bankpage__frost > *, .nx-bankpage__frost::after { position: absolute; inset: 0; }
+.nx-bankpage__frost > :nth-child(1) { backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); mask-image: linear-gradient(to top, transparent, #000 12px); -webkit-mask-image: linear-gradient(to top, transparent, #000 12px); }
+.nx-bankpage__frost > :nth-child(2) { bottom: 5px; backdrop-filter: blur(6px) saturate(125%); -webkit-backdrop-filter: blur(6px) saturate(125%); mask-image: linear-gradient(to top, transparent, #000 16px); -webkit-mask-image: linear-gradient(to top, transparent, #000 16px); }
+.nx-bankpage__frost > :nth-child(3) { bottom: 12px; backdrop-filter: blur(12px) saturate(140%); -webkit-backdrop-filter: blur(12px) saturate(140%); mask-image: linear-gradient(to top, transparent, #000 20px); -webkit-mask-image: linear-gradient(to top, transparent, #000 20px); }
+.nx-bankpage__frost > :nth-child(4) { bottom: 20px; backdrop-filter: blur(24px) saturate(150%); -webkit-backdrop-filter: blur(24px) saturate(150%); mask-image: linear-gradient(to top, transparent, #000 26px); -webkit-mask-image: linear-gradient(to top, transparent, #000 26px); }
+.nx-bankpage__frost::after { content: ""; background: linear-gradient(to top, transparent, rgb(255 255 255 / .18) 7px, rgb(255 255 255 / .5) 17px, rgb(255 255 255 / .8) 28px, rgb(255 255 255 / .86)); }
+.nx-bankpage__frame { flex: 1; min-height: 0; background: #fff; }
+.nx-bankpage__frame iframe { display: block; width: 100%; height: 100%; border: 0; }
+/* Space the bank page leaves for the floating button (04 §4.0): L 48 + its distance off the screen bottom + 16 above it. */
+.nx-bankpage__foot { position: relative; flex: none; height: calc(48px + var(--nx-tray-bottom) + 16px); }
+.nx-bankpage__tray { position: absolute; z-index: 1; display: grid; }
+.nx-bankpage__foot::before, .nx-bankpage__foot::after { content: ""; position: absolute; inset: auto 0 100%; height: 20px; pointer-events: none;
+  mask-image: linear-gradient(to top, #000, rgb(0 0 0 / .74) 19%, rgb(0 0 0 / .46) 40%, rgb(0 0 0 / .2) 64%, rgb(0 0 0 / .05) 85%, transparent); -webkit-mask-image: linear-gradient(to top, #000, rgb(0 0 0 / .74) 19%, rgb(0 0 0 / .46) 40%, rgb(0 0 0 / .2) 64%, rgb(0 0 0 / .05) 85%, transparent); }
+.nx-bankpage__foot::before { backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.nx-bankpage__foot::after { background: #fff; }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .nx-bankpage__frost { bottom: 0; }
+  .nx-bankpage__frost > *, .nx-bankpage__foot::before { display: none; }
+  .nx-bankpage__frost::after { background: #fff; }
+}
 .nx-home-empty-plinth { position: absolute; width: 92%; height: 26px; bottom: 14px; left: 4%; border-radius: 50%; background: linear-gradient(175deg, color-mix(in srgb, var(--v5-ink) 5%, transparent), var(--v5-liquid-rim) 48%, color-mix(in srgb, var(--v5-surface-3) 30%, transparent) 56%, transparent); box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--v5-ink-3) 40%, transparent), inset 0 1px 1px var(--v5-liquid-highlight), inset 0 -3px 1px var(--v5-liquid-rim), 0 8px 12px color-mix(in srgb, var(--v5-ink) 8%, transparent); }
 @media (prefers-reduced-motion: reduce) {
   .nx-home-art-float { animation: none; }

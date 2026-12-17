@@ -223,41 +223,32 @@
     </view>
   </view>
 
-  <!-- Bank payment page opened inside the App under a UVEL bar. -->
-  <view v-if="active && s.open && s.cashier && cashierUrl" class="pp-cashier">
+  <!-- Bank payment page opened inside the App; the UVEL title and close button float over its top edge. -->
+  <view v-if="active && s.open && s.cashier && cashierUrl" class="pp-cashier nx-bankpage">
     <DeviceStatusBar />
-    <view class="pp-cashier__bar" :style="{ paddingTop: statusBar + 'px' }">
-      <view class="pp-cashier__row">
-        <view class="pp-circ nx-frosted-button" role="button" tabindex="0" :aria-label="copy.closeCashier" @click="leaveCashier" @keydown.enter.prevent="leaveCashier">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
-        </view>
-        <view class="pp-cashier__mid">
-          <text class="pp-cashier__t">{{ copy.cashierTitle }}</text>
-          <view v-if="payLeft !== null" class="pp-cashier__cd" :class="{ 'is-urgent': urgent }">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
-            <text>{{ fill(copy.cashierCloses, { t: clock(payLeft) }) }}</text>
-          </view>
-        </view>
-        <view class="pp-nav__gap" aria-hidden="true" />
+    <view class="nx-bankpage__bar" data-theme="light" :style="{ paddingTop: statusBar + 'px' }">
+      <view class="nx-bankpage__frost" aria-hidden="true"><view /><view /><view /><view /></view>
+      <view class="nx-bankpage__close nx-frosted-button" role="button" tabindex="0" :aria-label="copy.closeCashier" @click="leaveCashier" @keydown.enter.prevent="leaveCashier">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
       </view>
-      <view class="pp-cashier__lock">
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
-        <text>{{ copy.secure }}</text>
+      <view class="nx-bankpage__mid">
+        <text class="nx-bankpage__title">{{ copy.cashierTitle }}</text>
+        <view v-if="payLeft !== null" class="pp-cashier__cd" :class="{ 'is-urgent': urgent }">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
+          <text>{{ fill(copy.cashierCloses, { t: clock(payLeft) }) }}</text>
+        </view>
       </view>
     </view>
-    <view class="pp-cashier__frame">
+    <view class="nx-bankpage__frame">
       <!-- #ifdef H5 -->
       <iframe :src="cashierUrl" :title="copy.bankPage" referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox" />
       <!-- #endif -->
     </view>
-    <!-- The shared bottom tray (04 §4.0): the note above the action. The bank page ends above the tray's reserved space, so its
-         QR code is never covered (CASHIER_FOOT). The bank page does not close itself; returning keeps the automatic checks running. -->
-    <view class="pp-cashier__foot" aria-hidden="true" />
-    <view class="pp-cashier__tray nx-glass-bar">
-      <text class="pp-cashier__note nx-tray-note">{{ copy.autoReturn }}</text>
-      <view class="pp-cashier__row2">
-        <NxButton class="pp-cashier__done" :label="copy.paidReturn" variant="primary" @click="payment.confirmCashierPayment" />
-      </view>
+    <!-- The bank page ends above the space kept for the floating button (04 §4.0), so nothing in it is covered. The bank page
+         does not close itself; returning keeps the automatic checks running. -->
+    <view class="nx-bankpage__foot" aria-hidden="true" />
+    <view class="nx-bankpage__tray nx-glass-bar">
+      <NxButton :label="copy.paidReturn" variant="primary" @click="payment.confirmCashierPayment" />
     </view>
   </view>
 
@@ -323,9 +314,9 @@ const payment = usePurchasePayment(), s = payment.state, app = useApp(), locale 
 // Orders and the order detail show their payments in place, so they hide the floating bar.
 const props = withDefaults(defineProps<{ showResume?: boolean }>(), { showResume: true });
 const URGENT_MS = 5 * 60000;
-// Space the bank page leaves for the tray (04 §4.0 multi-row tray: its height + 38): tray 108 (8 + note 4 + 32 for two
-// lines + gap 8 + button 48 + 8) + 22 off the screen bottom + 16 above it, so the native view never resizes.
-const CASHIER_FOOT = 146;
+// Space the bank page leaves for the floating button (04 §4.0): L 48 + 22 off the screen bottom + 16 above it, so the native
+// view never resizes.
+const CASHIER_FOOT = 86;
 const active = ref(true);
 const copy = computed(() => purchasePaymentCopy(locale.code));
 const t = useT();
@@ -845,7 +836,7 @@ watch(() => active.value && s.open && s.cashier ? cashierUrl.value : '', url => 
   cashierView?.close(); cashierView = null;
   if (!url) return;
   const plus = (globalThis as unknown as { plus: PlusRuntime }).plus;
-  cashierView = plus.webview.create(url, `uvel-purchase-cashier-${Date.now()}`, { top: `${statusBar + 82}px`, bottom: `${CASHIER_FOOT}px` });
+  cashierView = plus.webview.create(url, `uvel-purchase-cashier-${Date.now()}`, { top: `${statusBar + 56}px`, bottom: `${CASHIER_FOOT}px` });
   cashierView.overrideUrlLoading({ mode: 'allow', match: hostedPaymentUrlPattern }, event => plus.runtime.openURL(event.url));
   plus.webview.currentWebview().append(cashierView);
 });
@@ -1012,24 +1003,9 @@ onUnmounted(() => { uni.offAppHide(appHide); uni.offAppShow(appShow); if (active
 .pp-receipt { margin-top: 36px; padding: var(--v5-space-4); border-radius: var(--ui-radius-surface); background: var(--v5-surface); }
 .pp-receipt .pp-receipt__amt { font-size: 20px; line-height: 28px; font-variant-numeric: normal; }
 
-.pp-cashier { position: fixed; inset: 0; z-index: 955; display: flex; flex-direction: column; background: var(--v5-bg); color: var(--v5-ink); }
-.pp-cashier__bar { flex: none; background: var(--v5-surface); box-shadow: 0 1px 0 var(--v5-border); }
-.pp-cashier__row { position: relative; z-index: 120; height: 56px; padding: 0 var(--v5-space-4); display: flex; align-items: center; gap: var(--v5-space-3); }
-.pp-cashier__mid { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
-.pp-cashier__t { font: 600 var(--ui-type-nav-title)/var(--ui-type-nav-title-lh) var(--font-v5); }
+/* The cashier is the shared hosted bank page (.nx-bankpage); only the countdown under its title is this dialog's. */
 .pp-cashier__cd { display: inline-flex; align-items: center; gap: var(--v5-space-1); color: var(--v5-warning-ink); font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .pp-cashier__cd.is-urgent { color: var(--v5-danger); }
-.pp-cashier__lock { position: relative; z-index: 120; height: 26px; display: flex; align-items: center; justify-content: center; gap: var(--v5-space-1); color: var(--v5-ink-3); font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
-.pp-cashier__frame { flex: 1; min-height: 0; background: #fff; }
-.pp-cashier__frame iframe { display: block; width: 100%; height: 100%; border: 0; }
-/* Reserved space under the bank page (CASHIER_FOOT); the native bank webview ends where it starts. */
-.pp-cashier__foot { flex: none; height: 146px; }
-.pp-cashier__tray { position: fixed; z-index: 1; display: flex; flex-direction: column; }
-/* The note reserves two lines, so the tray fits the space kept under the bank page (CASHIER_FOOT). A longer note (Indonesian at
-   360) grows it rather than running into the button: the note stays 8px above the button (04 §4.0 悬浮托盘). */
-.pp-cashier__note { box-sizing: content-box; min-height: 32px; display: flex; align-items: center; justify-content: center; overflow-wrap: break-word; }
-.pp-cashier__row2 { display: flex; gap: 8px; }
-.pp-cashier__done { flex: 1; }
 
 /* Amber status bar (user 2026-11-24, board A): the unread amber, solid in both themes, with one light shadow. placeBar puts
    it 12px above the tab pill or the page's action tray; until it measures, the default sits about there. */

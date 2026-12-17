@@ -10,7 +10,7 @@
 <template>
   <AppChassis active="me">
     <view style="color: var(--v5-ink)">
-      <SubPageHeader back="/pages/me/me" :title="orderNet ? payCopy.topupFor : bankMode ? t.topupFlow.bankTitle : t.me.topup" :back-action="bankFromHome ? leaveBank : undefined" />
+      <SubPageHeader back="/pages/me/me" :title="orderNet ? payCopy.topupFor : bankMode ? t.topupFlow.bankTitle : t.me.topup" :back-action="bankFromHome ? leaveBank : undefined" plain />
 
       <!-- An ordinary order paid with USDT (plan C.2): the network is fixed by the payment sheet, so no channel choice or bank pane. -->
       <template v-if="orderNet">
@@ -99,18 +99,23 @@
       <view v-else-if="supportBar" class="topup-sticky nx-glass-bar"><NxButton class="topup-sticky__btn" variant="primary" :label="t.help.contactSupportAction" @click="openSupport" /></view>
     </template>
   </AppChassis>
-  <view v-if="bankCashierVisible && bankCashier" id="topup-bank-cashier" class="topup-cashier"
+  <view v-if="bankCashierVisible && bankCashier" id="topup-bank-cashier" class="nx-bankpage"
     role="dialog" aria-modal="true" :aria-label="payCopy.cashierTitle">
-    <view class="topup-cashier__bar" data-theme="light">
-      <view class="topup-cashier__close nx-frosted-button" role="button" tabindex="0" :aria-label="payCopy.closeCashier"
+    <DeviceStatusBar />
+    <view class="nx-bankpage__bar" data-theme="light" :style="{ paddingTop: statusBarCss }">
+      <view class="nx-bankpage__frost" aria-hidden="true"><view /><view /><view /><view /></view>
+      <view class="nx-bankpage__close nx-frosted-button" role="button" tabindex="0" :aria-label="payCopy.closeCashier"
         @click="closeBankCashier" @keydown.enter.prevent="closeBankCashier" @keydown.space.prevent="closeBankCashier">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
       </view>
-      <text>{{ payCopy.cashierTitle }}</text>
+      <view class="nx-bankpage__mid"><text class="nx-bankpage__title">{{ payCopy.cashierTitle }}</text></view>
     </view>
-    <iframe class="topup-cashier__frame" :src="bankCashier.url" :title="payCopy.bankPage" referrerpolicy="no-referrer"
-      sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox" />
-    <view class="topup-cashier__tray nx-glass-bar">
+    <view class="nx-bankpage__frame">
+      <iframe :src="bankCashier.url" :title="payCopy.bankPage" referrerpolicy="no-referrer"
+        sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox" />
+    </view>
+    <view class="nx-bankpage__foot" aria-hidden="true" />
+    <view class="nx-bankpage__tray nx-glass-bar">
       <NxButton variant="primary" :label="payCopy.paidReturn" @click="closeBankCashier" />
     </view>
   </view>
@@ -128,6 +133,8 @@ import { useLocaleStore } from "@/store/locale";
 import { purchasePaymentCopy } from "@/lib/purchase-payment-copy";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
+import DeviceStatusBar from "@/components/device/device-status-bar.vue";
+import { h5StatusBarHeightCss } from "@/lib/device-preview";
 import NxObjectIcon from "@/components/ui/nx-object-icon.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import NxListRow from "@/components/ui/nx-list-row.vue";
@@ -213,6 +220,7 @@ function returnToOrder() { if (orderNet.value) void replaceWithOrder(orderHref()
 function returnToPaymentMethods() { if (orderNet.value) void replaceWithOrder(orderHref(), true); }
 function openSupport() { void navTo('/pages/support/messages'); }
 const payCopy = computed(() => purchasePaymentCopy(locale.code));
+const statusBarCss = h5StatusBarHeightCss();
 // The purchase / order / trial banner and 「返回继续支付」, shared with the USDT sub-pages that carry this page's context.
 const topupReturn = useTopupReturn();
 const { sessionReady, trialTopupId, orderFunded, trialFunded, purchaseFunded, returningToTrial, backToOrder } = topupReturn;
@@ -410,31 +418,6 @@ watch([bankHidden, bankOrderOpen], ([hidden, open]) => {
 
 </script>
 <style scoped>
-/* The bank page fills the screen under the UVEL bar and the floating button. It is a light page in both themes, so the
-   bar on it uses the light scheme: light-theme ink here, light glass on the close button through data-theme="light". */
-.topup-cashier { position: fixed; inset: 0; z-index: 955; background: var(--v5-bg); color: var(--v5-ink);
-  --edge-ramp: #000 45%, rgb(0 0 0 / .94) 53%, rgb(0 0 0 / .78) 61%, rgb(0 0 0 / .54) 71%, rgb(0 0 0 / .3) 80%, rgb(0 0 0 / .09) 90%, rgb(0 0 0 / .02) 96%, transparent; }
-.topup-cashier__bar { --v5-ink: #13141A; position: absolute; z-index: 1; inset: 0 0 auto; display: grid; place-items: center; height: 56px; padding-top: env(safe-area-inset-top); box-sizing: content-box; color: var(--v5-ink); font: 600 var(--ui-type-nav-title)/var(--ui-type-nav-title-lh) var(--font-v5); }
-.topup-cashier__close { position: absolute; left: 16px; bottom: 8px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; cursor: pointer; }
-.topup-cashier__frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
-.topup-cashier__tray { position: absolute; z-index: 1; display: grid; }
-/* Scroll-edge effect in place of bar surfaces, top and bottom: white washes in from the screen edge and the bank page blurs
-   progressively towards it, lightly across the whole zone (::before) and strongly near the edge (::after). Both hold
-   behind the title and the button, then ease out (--edge-ramp). */
-.topup-cashier__bar::before, .topup-cashier__bar::after, .topup-cashier__tray::before, .topup-cashier__tray::after { content: ""; position: absolute; z-index: -1; pointer-events: none;
-  mask-image: linear-gradient(var(--edge), var(--edge-ramp)); -webkit-mask-image: linear-gradient(var(--edge), var(--edge-ramp)); }
-.topup-cashier__bar::before, .topup-cashier__tray::before { background: rgb(255 255 255 / .8); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
-.topup-cashier__bar::after, .topup-cashier__tray::after { backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
-.topup-cashier__bar::before { --edge: to bottom; inset: 0 0 -32px; }
-.topup-cashier__bar::after { --edge: to bottom; inset: 0 0 -16px; }
-.topup-cashier__tray::before { --edge: to top; inset: -32px -12px calc(-1 * var(--nx-tray-bottom)); }
-.topup-cashier__tray::after { --edge: to top; inset: 0 -12px calc(-1 * var(--nx-tray-bottom)); }
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .topup-cashier__bar::before, .topup-cashier__tray::before { background: #fff; backdrop-filter: none; -webkit-backdrop-filter: none; mask-image: none; -webkit-mask-image: none; }
-  .topup-cashier__bar::before { inset: 0; }
-  .topup-cashier__tray::before { inset: -12px -12px calc(-1 * var(--nx-tray-bottom)); }
-  .topup-cashier__bar::after, .topup-cashier__tray::after { content: none; }
-}
 .topup-sticky { position: absolute; z-index: 36; display: flex; }
 .topup-sticky__btn { display: flex; flex: 1 1 0; }
 .topup-sticky--note { flex-direction: column; align-items: stretch; }
