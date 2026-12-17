@@ -342,7 +342,7 @@ const powerUp = useDailyPowerUp();
 // The perk waiting for its activation result (in the store, so it outlives this page; a result that never came back
 // keeps it waiting until a read shows it), then the same perk while its badge lights up.
 const claimingId = computed(() => powerUp.claimingId
-  ?? powerUps.value.find((p) => faucet.unresolvedCommands.some(({ command }) => command.kind === "powerUp" && command.id === p.remoteId))?.id
+  ?? powerUps.value.find((p) => faucet.unresolved.has(`powerUp:${p.remoteId}`))?.id
   ?? null);
 const ignitingId = ref<StreakPowerUpId | null>(null);
 // Length of the badge-lighting animation; the toast and the jump wait for it.
@@ -512,12 +512,10 @@ async function handleClaim(p: PowerUp) {
 // A later read showed the result (perhaps while this page was away): tell it once, without the animation or the jump.
 function tellSettled() {
   if (!shown) return;
-  for (const p of powerUps.value) {
-    for (const { done } of faucet.takeSettled((command) => command.kind === "powerUp" && command.id === p.remoteId)) {
-      if (done) toast.success(fmt(w.value.toastTitle, { name: p.labelText }));
-      else toast.error(w.value.activateFailed);
-    }
-  }
+  let perk: PowerUp | undefined;
+  const settled = faucet.takeSettled((command) => command.kind === "powerUp" && !!(perk = powerUps.value.find((p) => p.remoteId === command.id)));
+  if (settled?.done) toast.success(fmt(w.value.toastTitle, { name: perk!.labelText }));
+  else if (settled) toast.error(w.value.activateFailed);
 }
 watch(() => [faucet.settledCommands, powerUps.value], tellSettled, { immediate: true });
 

@@ -163,8 +163,8 @@ const LOST_ANSWER_MS = 30_000;
  * (perhaps an earlier try already did it), so the next read is enough; IDEMPOTENCY_* means the first try is still running.
  */
 export function commandSettlesFrom(error: unknown): number | null {
-  if (error instanceof ApiError && (error.kind === "http" ? error.status === 409 : error.kind === "business" && error.code === 409)
-    && !error.message.startsWith("IDEMPOTENCY_")) return 0;
+  if (error instanceof ApiError && (error.kind === "http" ? error.status === 409 : error.kind === "business" && error.code === 409))
+    return error.message.startsWith("IDEMPOTENCY_") ? Date.now() + LOST_ANSWER_MS : 0;
   return isAmbiguousOutcome(error) ? Date.now() + LOST_ANSWER_MS : null;
 }
 

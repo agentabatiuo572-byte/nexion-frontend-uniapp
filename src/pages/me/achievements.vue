@@ -35,7 +35,7 @@
                   <view class="achievement-node" :class="{'achievement-node--current': mi === currentDailyIndex, 'achievement-node--done': milestone.status !== 'LOCKED'}" :style="{left: dailyNodePosition(mi)}">
                     <view class="achievement-node__dot" />
                   </view>
-                  <view v-if="mi === currentDailyIndex" class="achievement-node__label" :style="{left: `clamp(0px, calc(${dailyNodePosition(mi)} - 50px), calc(100% - 100px))`}"><text>{{ fmt(t.growthUi.milestoneDay, {n:milestone.milestoneDay}) }}</text><text class="achievement-node__reward">{{ dailyMilestoneRewardText(milestone, dailyRewardLabels(t.daily.milestones)) }}</text><text v-if="unresolvedClaim?.key === grp.rows[mi].key" class="block" :style="aDescStyle(true)" role="status">{{ t.topupFlow.confirming }}</text><NxButton v-else-if="milestone.status === 'CLAIMABLE'" variant="brand" size="small" :busy="remoteBusy === grp.rows[mi].key" :disabled="!!remoteBusy || !!unresolvedClaim || remoteLoading || remoteError" :label="w.claim" @click="claimRemote(grp.rows[mi])" /></view>
+                  <view v-if="mi === currentDailyIndex" class="achievement-node__label" :style="{left: `clamp(0px, calc(${dailyNodePosition(mi)} - 50px), calc(100% - 100px))`}"><text>{{ fmt(t.growthUi.milestoneDay, {n:milestone.milestoneDay}) }}</text><text class="achievement-node__reward">{{ dailyMilestoneRewardText(milestone, dailyRewardLabels(t.daily.milestones)) }}</text><text v-if="faucet.unresolved.has(grp.rows[mi].key)" class="block" :style="aDescStyle(true)" role="status">{{ t.topupFlow.confirming }}</text><NxButton v-else-if="milestone.status === 'CLAIMABLE'" variant="brand" size="small" :busy="faucet.sending.has(grp.rows[mi].key)" :disabled="remoteLoading || remoteError" :label="w.claim" @click="claimRemote(grp.rows[mi])" /></view>
                 </template>
               </view>
             </view>
@@ -59,8 +59,8 @@
                 </view>
                 <view class="text-right shrink-0 achievement-row__end">
                   <text v-if="row.status !== 'CLAIMABLE'" class="block" :style="rewardStyle(row.status !== 'LOCKED')">{{ row.reward }}<text v-if="row.unit" class="nx-sr-only"> {{ row.unit }}</text></text>
-                  <text v-if="unresolvedClaim?.key === row.key" class="block" :style="aDescStyle(true)" role="status">{{ t.topupFlow.confirming }}</text>
-                  <NxButton v-else-if="row.status === 'CLAIMABLE'" variant="brand" size="small" :busy="remoteBusy === row.key" :busy-label="w.claiming" :disabled="!!remoteBusy || !!unresolvedClaim || remoteLoading || remoteError" :label="`${w.claim} ${row.reward}${row.unit ? `\u00A0${row.unit}` : ''}`" @click="claimRemote(row)" />
+                  <text v-if="faucet.unresolved.has(row.key)" class="block" :style="aDescStyle(true)" role="status">{{ t.topupFlow.confirming }}</text>
+                  <NxButton v-else-if="row.status === 'CLAIMABLE'" variant="brand" size="small" :busy="faucet.sending.has(row.key)" :busy-label="w.claiming" :disabled="remoteLoading || remoteError" :label="`${w.claim} ${row.reward}${row.unit ? `\u00A0${row.unit}` : ''}`" @click="claimRemote(row)" />
                   <text v-else-if="row.status !== 'LOCKED'" class="block" style="margin-top: 2px; font-size: 12px; color: var(--v5-ink-3)">
                     {{ w.claimed }}
                   </text>
@@ -140,8 +140,8 @@ import { useAchievements } from "@/store/achievements";
 import { isPurchasedHardwareKind } from "@/store/device-types";
 import { ACHIEVEMENTS, type AchievementCategory, type AchievementDef } from "@/mock/achievements";
 import { apiRuntimeConfig, pointsApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
-import { commandSettlesFrom } from "@/api/errors";
-import { coverageRefusal, coverageRefusalText } from "@/lib/coverage-refusal";
+import { useNexFaucet } from "@/store/nex-faucet";
+import { coverageRefusalText } from "@/lib/coverage-refusal";
 import type { BadgeAchievementStatus, DailySnapshot, DailyMilestoneStatus, EarningMilestoneStatus } from "@/api/points-api";
 import { readAchievementsForCurrentSession, type AchievementRemoteReadFailure } from "./achievements-remote-read";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
@@ -163,7 +163,15 @@ function streakBadgeSrc(row: RemoteMilestoneRow): string | undefined {
 }
 const app = useApp();
 const ach = useAchievements();
-const remoteSnapshot = ref<DailySnapshot | null>(null);
+// Claims go through the store the check-in page uses: one lock, one key and one result for the same reward.
+const faucet = useNexFaucet();
+const listRead = ref<DailySnapshot | null>(null);
+// A claim the store knows is done counts at once, before the list itself is read again.
+const remoteSnapshot = computed<DailySnapshot | null>(() => listRead.value && {
+  ...listRead.value,
+  dailyMilestones: listRead.value.dailyMilestones.map((item) => faucet.claimedMilestones.includes(item.milestoneDay) ? { ...item, status: "CLAIMED" } : item),
+  earningMilestones: listRead.value.earningMilestones.map((item) => faucet.claimedEarnings.includes(item.milestoneId) ? { ...item, status: "FIRED" } : item),
+});
 const remoteLoading = ref(false);
 const remoteError = ref(false);
 // Safe diagnostic class only: never expose a server response/body or token in UI/logs.
@@ -175,9 +183,6 @@ const readCoolingDown = computed(() => retryAt.value > now.value * 1000);
 const remoteErrorTitle = computed(() => readDenial.value
   ? geoPolicyUserMessage(readDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied
   : w.value.remoteUnavailable);
-const remoteBusy = ref("");
-// The claim whose result never came back; reads go on until one shows it (03 §3.5.2).
-const unresolvedClaim = shallowRef<{ key: string; settlesFrom: number }>();
 let accountGeneration = 0;
 let readGeneration = 0;
 let pageVisible = true;
@@ -190,15 +195,13 @@ function invalidateRemote() {
   remoteFailure.value = null;
   readDenial.value = undefined;
   retryAt.value = 0;
-  remoteBusy.value = "";
-  unresolvedClaim.value = undefined;
 }
 function isCurrentRemote(account: number): boolean {
   return !disposed && pageVisible && account === accountGeneration;
 }
 watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
   invalidateRemote();
-  remoteSnapshot.value = null;
+  listRead.value = null;
   if (remoteApiEnabled && pageVisible && !disposed) void refreshRemote();
 }, { flush: "sync" });
 
@@ -207,6 +210,8 @@ interface RemoteMilestoneRow {
   key: string;
   kind: "daily" | "earning" | "badge";
   id: number | string;
+  /** Daily milestones only: the store claims them by day. */
+  day?: number;
   label: string;
   description: string;
   reward: string;
@@ -259,7 +264,6 @@ async function refreshRemote() {
   if (!remoteApiEnabled || !pageVisible || disposed || remoteLoading.value || Date.now() < retryAt.value) return;
   const account = accountGeneration;
   const request = ++readGeneration;
-  const startedAt = Date.now();
   const isCurrent = () => isCurrentRemote(account) && request === readGeneration;
   remoteLoading.value = true;
   const result = await readAchievementsForCurrentSession({
@@ -270,37 +274,38 @@ async function refreshRemote() {
   });
   if (!isCurrent() || result.kind === "stale") return;
   if (result.kind === "success") {
-    remoteSnapshot.value = result.snapshot;
+    listRead.value = result.snapshot;
     remoteError.value = false;
     remoteFailure.value = null;
     readDenial.value = undefined;
     retryAt.value = 0;
-    const claim = unresolvedClaim.value;
-    if (claim) {
-      const status = remoteGroups.value.flatMap((group) => group.rows).find((row) => row.key === claim.key)?.status;
-      const done = status === "CLAIMED" || status === "FIRED";
-      if (done || startedAt >= claim.settlesFrom) {
-        unresolvedClaim.value = undefined;
-        if (done) toast.success(w.value.claimToast);
-        else toast.error(t.value.daily.milestones.claimFailed);
-      }
-    }
   } else {
     retryAt.value = readRateLimitDeadline(result.cause);
     if (isReadAuthorizationDenial(result.cause)) readDenial.value = result.cause;
-    if (readDenial.value || result.cause && !isTransientReadFailure(result.cause)) remoteSnapshot.value = null;
+    if (readDenial.value || result.cause && !isTransientReadFailure(result.cause)) listRead.value = null;
     remoteFailure.value = result.failure;
     remoteError.value = true;
   }
   remoteLoading.value = false;
 }
 useAutoRecovery({
-  failed: () => remoteApiEnabled && (remoteError.value || !!unresolvedClaim.value) && !readDenial.value && !remoteLoading.value,
+  failed: () => remoteApiEnabled && (remoteError.value || faucet.unresolved.size > 0) && !readDenial.value && !remoteLoading.value,
   denied: () => !!readDenial.value,
-  retry: refreshRemote,
-  retryNotBefore: () => retryAt.value,
+  // While a claim waits for its result, the store reads: its snapshot settles the claim and is this list too.
+  retry: () => faucet.unresolved.size > 0 && !remoteError.value ? faucet.ensureRemote() : refreshRemote(),
+  retryNotBefore: () => Math.max(retryAt.value, faucet.retryNotBefore()),
   repeatMs: 30_000,
-  repeatWhile: () => !!unresolvedClaim.value,
+  repeatWhile: () => faucet.unresolved.size > 0,
+  // A pull that read fine has not failed because a result is still on its way.
+  quiet: () => !remoteError.value,
+});
+watch(() => faucet.remoteSnapshot, (snapshot) => {
+  if (!snapshot || !pageVisible || disposed) return;
+  readGeneration += 1; // a read of this page's own still under way is older
+  remoteLoading.value = false;
+  remoteError.value = false;
+  remoteFailure.value = null;
+  listRead.value = snapshot;
 });
 
 onMounted(() => {
@@ -330,9 +335,10 @@ const remoteGroups = computed(() => {
   if (!snapshot) return [];
   const rewardLabels = dailyRewardLabels(t.value.daily.milestones);
   const daily: RemoteMilestoneRow[] = snapshot.dailyMilestones.map((row) => ({
-    key: `daily:${row.milestoneId}`,
+    key: `milestone:${row.milestoneDay}`,
     kind: "daily",
     id: row.milestoneId,
+    day: row.milestoneDay,
     label: `${w.value.dailyMilestone} ${row.milestoneDay}`,
     description: `${w.value.streakProgress}: ${snapshot.streak.currentStreak}/${row.milestoneDay}`,
     reward: dailyMilestoneRewardText(row, rewardLabels),
@@ -422,51 +428,20 @@ const percent = computed<number | null>(() => total.value === null || unlocked.v
   : total.value > 0 ? Math.round((unlocked.value / total.value) * 100) : 0);
 const percentLabel = computed(() => percent.value === null ? "—" : `${percent.value}%`);
 
-/** A read that started before the claim ended says nothing about it: drop it and read again. */
-function readAfterClaim() {
-  readGeneration += 1;
-  remoteLoading.value = false;
-  return refreshRemote();
+function claimRemote(row: RemoteMilestoneRow) {
+  if (!pageVisible || disposed || remoteLoading.value || remoteError.value || row.status !== "CLAIMABLE") return;
+  if (row.day !== undefined) void faucet.claimMilestoneRemote(row.day, Number(row.id));
+  else void faucet.claimEarningRemote(String(row.id));
 }
-
-async function claimRemote(row: RemoteMilestoneRow) {
-  if (!remoteApiEnabled || !pageVisible || disposed || remoteLoading.value || remoteError.value || row.status !== "CLAIMABLE" || remoteBusy.value || unresolvedClaim.value) return;
-  remoteBusy.value = row.key;
-  const account = accountGeneration;
-  try {
-    if (row.kind === "daily") {
-      const receipt = await pointsApi.claimMilestone(Number(row.id), `h5-achievement-daily:${row.id}`);
-      if (!isCurrentRemote(account)) return;
-      if (remoteSnapshot.value) remoteSnapshot.value = {
-        ...remoteSnapshot.value,
-        dailyMilestones: remoteSnapshot.value.dailyMilestones.map((item) => item.milestoneId === receipt.milestoneId
-          ? { ...item, status: "CLAIMED" } : item),
-      };
-    } else {
-      const receipt = await pointsApi.evaluateEarningMilestones(`h5-achievement-earning:${row.id}`, String(row.id));
-      if (!isCurrentRemote(account)) return;
-      if (remoteSnapshot.value) remoteSnapshot.value = {
-        ...remoteSnapshot.value,
-        earningMilestones: remoteSnapshot.value.earningMilestones.map((item) => receipt.fired.some((fired) => fired.milestoneId === item.milestoneId)
-          ? { ...item, status: "FIRED" } : item),
-      };
-    }
-    toast.success(w.value.claimToast);
-    await readAfterClaim();
-  } catch (cause) {
-    if (disposed || account !== accountGeneration) return;
-    const settlesFrom = commandSettlesFrom(cause);
-    if (settlesFrom === null) {
-      toast.error(coverageRefusalText(coverageRefusal(cause), t.value.binary.blockReasons) ?? t.value.daily.milestones.claimFailed);
-      return;
-    }
-    unresolvedClaim.value = { key: row.key, settlesFrom };
-    await readAfterClaim();
-  } finally {
-    // Also after leaving the page: the claim is over either way.
-    if (account === accountGeneration) remoteBusy.value = "";
-  }
+/** Each result once, also when it came while another page was open. */
+function tellSettled() {
+  const settled = pageVisible && !disposed ? faucet.takeSettled(({ kind }) => kind === "milestone" || kind === "earning") : undefined;
+  if (settled?.done) toast.success(w.value.claimToast);
+  else if (settled) toast.error(coverageRefusalText(settled.reason, t.value.binary.blockReasons) ?? t.value.daily.milestones.claimFailed);
 }
+watch(() => faucet.settledCommands, tellSettled);
+onMounted(tellSettled);
+onShow(tellSettled);
 
 function recOf(id: string) {
   return ach.records.find((r) => r.id === id) ?? null;
@@ -639,7 +614,6 @@ function claimBtnStyle(claimed: boolean): CSSProperties {
 .achievement-row--badge.achievement-row--locked > view:first-child { box-shadow:none; }
 .achievement-row--badge > view:last-child > text:first-child { font:500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-metric) !important; color:var(--v5-success-ink) !important; }
 .achievement-row--badge.achievement-row--locked > view:last-child > text:first-child { color:var(--v5-ink-4) !important; }
-.achievement-row :deep(.nx-button--brand > .nx-button__surface), .achievement-node__label :deep(.nx-button--brand > .nx-button__surface) { --ui-button-ink:var(--v5-ink) !important; }
 
 .achievement-row--badge.achievement-row--locked {opacity:1;}.achievement-row--badge.achievement-row--locked > view:nth-child(2) > text:first-child {color:var(--v5-ink-3) !important;}
 
