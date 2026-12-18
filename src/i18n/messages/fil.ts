@@ -2780,6 +2780,7 @@ export const fil: Messages = {
     shareFlexibleDescription: "Direktang bumili ng compute share para mas flexible.",
     shareDailyEstimateNote: "Batay sa napiling bilang ng share ang tantiya. Puwedeng mag-iba ang aktuwal na payout.",
     deviceDailyEstimateNote: "Batay sa napiling bilang ng unit ang tantiya. Puwedeng mag-iba ang aktuwal na payout.",
+    capacityDeclineNote: "Batay ang tantiya sa capacity ng bagong device sa unang buwan, at unti-unti itong bumababa habang ginagamit.",
     shareAnnualUnavailable: "-",
     shareYieldDisclaimer: "Batay sa aktuwal na payout.",
     cloudShareLowBarrierTagline: "Cloud compute share · mababang entry",

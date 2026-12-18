@@ -2799,6 +2799,7 @@ export const ru: RuMessages = {
     shareFlexibleDescription: "Покупайте доли мощности напрямую — гибко и удобно.",
     shareDailyEstimateNote: "Оценка — для выбранного числа долей. Итог — по фактическому зачислению.",
     deviceDailyEstimateNote: "Оценка — для выбранного числа устройств. Итог — по фактическому зачислению.",
+    capacityDeclineNote: "Оценка — по производительности нового устройства в первый месяц. Затем производительность постепенно снижается со временем использования.",
     shareAnnualUnavailable: "-",
     shareYieldDisclaimer: "Итог — по фактическим выплатам.",
     cloudShareLowBarrierTagline: "Доля облачной мощности · лёгкий старт",

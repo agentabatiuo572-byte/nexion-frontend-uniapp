@@ -2780,6 +2780,7 @@ export const kk: Messages = {
     shareFlexibleDescription: "Икемді болу үшін есептеу үлесін тікелей сатып алыңыз.",
     shareDailyEstimateNote: "Болжам таңдалған үлес санына сай. Нақты төлем өзгеше болуы мүмкін.",
     deviceDailyEstimateNote: "Болжам таңдалған дана санына сай. Нақты төлем өзгеше болуы мүмкін.",
+    capacityDeclineNote: "Болжам жаңа құрылғының бірінші айдағы өнімділігіне негізделген, кейін ол пайдалану уақытына қарай біртіндеп төмендейді.",
     shareAnnualUnavailable: "-",
     shareYieldDisclaimer: "Нақты төлем өзгеше болуы мүмкін.",
     cloudShareLowBarrierTagline: "Бұлтты есептеу үлесі · төмен кіру шегі",

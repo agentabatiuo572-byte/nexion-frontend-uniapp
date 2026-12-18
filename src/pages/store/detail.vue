@@ -155,7 +155,10 @@
               </view>
             </view>
           </view>
-          <text class="detail-returns__note">{{ isShare ? t.store.shareDailyEstimateNote : t.store.deviceDailyEstimateNote }}</text>
+          <view class="detail-returns__note">
+            <text class="block">{{ isShare ? t.store.shareDailyEstimateNote : t.store.deviceDailyEstimateNote }}</text>
+            <text v-if="capacityDeclines" class="block" data-testid="detail-capacity-decline">{{ t.store.capacityDeclineNote }}</text>
+          </view>
         </view>
 
         <!-- === Section 2: Vs phone strip === -->
@@ -264,7 +267,9 @@ import { useLocaleStore } from "@/store/locale";
 import { storeHeatFigure } from "@/lib/platform-stats";
 import { fmt } from "@/i18n/format";
 import { formatComputePoints } from "@/i18n/compute-points";
-import { getProduct, type Product } from "@/mock/products";
+import { getProduct, type Product, type ProductSeriesCode } from "@/mock/products";
+import { isDegradable } from "@/store/device-lifecycle";
+import type { DeviceKind } from "@/store/types";
 import { useProductPhase } from "@/composables/use-product-phase";
 import { isProductAvailable, productOutOfStock, productSpecsUnavailable } from "@/store/product-availability";
 import { isBundleHardwareAvailable } from "@/store/bundle-catalog-guard";
@@ -438,6 +443,17 @@ async function observeCanonicalProductDetail(): Promise<void> {
 }
 
 const isShare = computed(() => product.value?.productType === "SHARE");
+const SERIES_KIND: Record<ProductSeriesCode, DeviceKind> = {
+  S1: "stellarbox-s1", PRO: "stellarbox-pro", PRO_V2: "stellarbox-pro-v2",
+  RACK_P1: "stellarrack-p1", RACK_P2: "stellarrack-p2", CLOUD_SHARE: "cloud-share",
+};
+// The estimate is a new device's 100% month. The E3 switches arrive with the fleet read, so re-evaluate when it lands;
+// before that (or without a device) the built-in defaults apply.
+const capacityDeclines = computed(() => {
+  void app.devices;
+  const series = product.value?.seriesCode;
+  return series != null && isDegradable(SERIES_KIND[series]);
+});
 const earnConfig = useEarnConfig();
 // Localized SKU copy (tagline / badge). Empty strings until `id` resolves —
 // both consumers are inside `v-if="product"`, so the blanks never render.

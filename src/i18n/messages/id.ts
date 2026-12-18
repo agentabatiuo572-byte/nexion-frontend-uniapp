@@ -2780,6 +2780,7 @@ export const id: Messages = {
     shareFlexibleDescription: "Beli porsi komputasi langsung, lebih fleksibel.",
     shareDailyEstimateNote: "Perkiraan mengikuti jumlah porsi yang dipilih. Pembayaran aktual bisa berbeda.",
     deviceDailyEstimateNote: "Perkiraan mengikuti jumlah unit yang dipilih. Pembayaran aktual bisa berbeda.",
+    capacityDeclineNote: "Perkiraan memakai kapasitas bulan pertama perangkat baru, lalu turun bertahap seiring lama pemakaian.",
     shareAnnualUnavailable: "-",
     shareYieldDisclaimer: "Pembayaran aktual bisa berbeda.",
     cloudShareLowBarrierTagline: "Porsi komputasi cloud · mudah mulai",
