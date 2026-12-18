@@ -2788,6 +2788,7 @@ export const ms: Messages = {
     shareFlexibleDescription: "Beli bahagian pengkomputeran secara terus untuk lebih fleksibel.",
     shareDailyEstimateNote: "Anggaran mengikut bilangan bahagian yang dipilih. Bayaran sebenar mungkin berbeza.",
     deviceDailyEstimateNote: "Anggaran mengikut bilangan unit yang dipilih. Bayaran sebenar mungkin berbeza.",
+    capacityDeclineNote: "Anggaran berdasarkan kapasiti bulan pertama peranti baharu, kemudian menurun secara beransur-ansur mengikut tempoh penggunaan.",
     shareAnnualUnavailable: "-",
     shareYieldDisclaimer: "Bayaran sebenar mungkin berbeza.",
     cloudShareLowBarrierTagline: "Bahagian pengkomputeran awan · mudah dimulakan",

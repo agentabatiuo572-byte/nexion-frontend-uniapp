@@ -2788,6 +2788,7 @@ export const uz: Messages = {
     shareFlexibleDescription: "Hisoblash quvvati ulushini bevosita sotib oling — qulayroq.",
     shareDailyEstimateNote: "Taxmin tanlangan ulushlar soniga koʻra. Haqiqiy toʻlov farq qilishi mumkin.",
     deviceDailyEstimateNote: "Taxmin tanlangan qurilmalar soniga koʻra. Haqiqiy toʻlov farq qilishi mumkin.",
+    capacityDeclineNote: "Taxmin yangi qurilmaning birinchi oydagi quvvatiga koʻra, keyin u foydalanish vaqti bilan asta-sekin pasayadi.",
     shareAnnualUnavailable: "-",
     shareYieldDisclaimer: "Toʻlov farq qilishi mumkin.",
     cloudShareLowBarrierTagline: "Bulutli quvvat ulushi · oson boshlash",
